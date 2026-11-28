@@ -1491,12 +1491,15 @@ const rules = [
       // So do Gatsby's <StaticImage> and <GatsbyImage> from gatsby-plugin-image (#285).
       // SvelteKit's <enhanced:img> from @sveltejs/enhanced-img renders an <img> too (#304).
       // Naive UI's <n-image> / <NImage> and Ant Design Vue's <a-image> / <AImage> render an <img> too (#325).
-      for (const m of matches(/<(?:img|enhanced:img|Image|Picture|NuxtImg|NuxtPicture|nuxt-img|nuxt-picture|v-img|VImg|ion-img|IonImg|q-img|QImg|el-image|ElImage|StaticImage|GatsbyImage|p-image|n-image|NImage|a-image|AImage)(?=[\s/>])/, code)) {
+      // TDesign's <t-image> / <TImage> renders an <img> too (#341).
+      for (const m of matches(/<(?:img|enhanced:img|Image|Picture|NuxtImg|NuxtPicture|nuxt-img|nuxt-picture|v-img|VImg|ion-img|IonImg|q-img|QImg|el-image|ElImage|StaticImage|GatsbyImage|p-image|n-image|NImage|a-image|AImage|t-image|TImage)(?=[\s/>])/, code)) {
         const end = tagEnd(code, m.index);
         const tag = code.slice(m.index, end === -1 ? undefined : end);
         if ((tag.startsWith("<Image") || tag.startsWith("<Picture")) && !/\ssrc\s*=/.test(tag)) continue;
-        const hasAlt = /[\s:\[.]alt\]?\s*=|\{\s*alt\s*\}|\{\s*\.\.\./.test(tag)
-          || (stack === "web" && /\salt(?=[\s/>]|$)/.test(tag.replace(/=\s*(?:"[^"]*"|'[^']*')/g, '=""')));
+        const stripped = tag.replace(/=\s*(?:"[^"]*"|'[^']*')/g, '=""');
+        const hasAlt = /[\s:\[.]alt\]?\s*=|\{\s*alt\s*\}|\{\s*\.\.\./.test(stripped)
+          || (stack === "web" && /\bv-bind\s*=\s*(?:"[^"]*\{\s*[^"]*\balt\s*(?::|[,}])[^"]*"|'[^']*\{\s*[^']*\balt\s*(?::|[,}])[^']*')/.test(tag))
+          || (stack === "web" && /\s:?alt(?=[\s/>]|$)/.test(stripped));
         if (!hasAlt) hits.push(m.index);
       }
       return hits;
