@@ -3494,6 +3494,26 @@ test("drawer-nav catches Compose DismissibleNavigationDrawer and ModalNavigation
   assert.deepStrictEqual(drawerLines(unusedImport), []);
 });
 
+test("drawer-nav catches Flutter CupertinoIcons.bars and line_horizontal_3 (issue #338)", () => {
+  const drawerLines = (src, file = "home.dart") =>
+    scanSource(src, file, { kind: "mobile" }).filter((f) => f.rule === "drawer-nav").map((f) => f.line);
+
+  for (const icon of [
+    "CupertinoIcons.bars",
+    "CupertinoIcons.line_horizontal_3",
+    "Icons.menu",
+  ]) {
+    assert.deepStrictEqual(drawerLines(`Icon(${icon})\n`), [1], icon);
+  }
+
+  for (const quiet of [
+    "CupertinoIcons.line_horizontal_3_decrease",
+    "CupertinoIcons.line_horizontal_3_decrease_circle",
+  ]) {
+    assert.deepStrictEqual(drawerLines(`Icon(${quiet})\n`), [], quiet);
+  }
+});
+
 test("img-no-alt catches Vant van-image and VanImage without alt (issue #340)", () => {
   const imgLines = (src, file = "Avatar.vue") =>
     scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "img-no-alt").map((f) => f.line);
