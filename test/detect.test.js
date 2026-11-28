@@ -1541,6 +1541,33 @@ test("nested-cards flags NG-ZORRO nz-card nesting, not its card parts (issue #32
   assert.deepStrictEqual(cardLines("<mat-card>\n  <mat-card>Pro plan</mat-card>\n</mat-card>\n"), [[1, "noticeable"]]);
 });
 
+test("nested-cards flags TDesign t-card and TCard nesting, not sibling cards or other t- tags (issue #343)", () => {
+  const cardLines = (src, file = "Plans.vue") => scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "nested-cards").map((f) => [f.line, f.severity]);
+  // Issue #343 repro:
+  const repro = [
+    "<template>",
+    '  <t-card title="Plans">',
+    '    <t-card title="Pro">$9</t-card>',
+    "  </t-card>",
+    "</template>",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(cardLines(repro), [[2, "noticeable"]]);
+
+  // PascalCase TCard nested inside TCard
+  assert.deepStrictEqual(cardLines("<TCard>\n  <TCard>Pro plan</TCard>\n</TCard>\n", "Plans.tsx"), [[1, "noticeable"]]);
+
+  // TDesign exposes the same card as both kebab-case and PascalCase.
+  assert.deepStrictEqual(cardLines("<t-card>\n  <TCard />\n</t-card>\n"), [[1, "noticeable"]]);
+
+  // Sibling cards stay quiet
+  assert.deepStrictEqual(cardLines('<t-card title="Pro">$9</t-card>\n<t-card title="Team">$29</t-card>\n'), []);
+  assert.deepStrictEqual(cardLines('<t-card title="Pro">$9</t-card >\n<t-card title="Team">$29</t-card>\n'), []);
+
+  // A single card with other TDesign tags inside stays quiet
+  assert.deepStrictEqual(cardLines('<t-card title="Pro">\n  <t-tag>New</t-tag>\n  <t-button>Buy</t-button>\n</t-card>\n'), []);
+});
+
 test("nested-cards flags Shoelace sl-card nesting, not other sl- tags inside one card (issue #342)", () => {
   const cardLines = (src, file = "plans.html") => scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "nested-cards").map((f) => [f.line, f.severity]);
   // Issue #342 repro:
@@ -1568,6 +1595,17 @@ test("nested-cards reads opening tags with tagEnd so arrows or > in props do not
   assert.deepStrictEqual(rulesFor("<Card onClick={() => open()}>\n  <Card />\n</Card>\n"), ["nested-cards"]);
   assert.deepStrictEqual(rulesFor("<Card header={<span />}>\n  <Card><p>Inner</p></Card>\n</Card>\n"), ["nested-cards"]);
   assert.deepStrictEqual(rulesFor('<ion-card title="a > b"><ion-card></ion-card></ion-card>\n', "a.html"), ["nested-cards"]);
+  assert.deepStrictEqual(rulesFor('<Card title="<Card>Example</Card>">Only one card</Card>'), []);
+  assert.deepStrictEqual(rulesFor('<Card><span title="<Card>Example</Card>">Text</span></Card>'), []);
+  assert.deepStrictEqual(rulesFor('<Card><span title="<Card>Example</Card>" /><Card /></Card>'), ["nested-cards"]);
+  // JSX comparisons before a real nested element must not consume that element
+  // as part of a false opening-tag candidate.
+  assert.deepStrictEqual(rulesFor("<Card>{count < limit && <Card />}</Card>"), ["nested-cards"]);
+  assert.deepStrictEqual(rulesFor("<Card>{count<limit&&<Card/>}</Card>"), ["nested-cards"]);
+  // JSX inside brace-valued attributes is rendered as a child and counts;
+  // text that merely looks like JSX inside an expression string does not.
+  assert.deepStrictEqual(rulesFor("<Card><div children={<Card />} /></Card>"), ["nested-cards"]);
+  assert.deepStrictEqual(rulesFor('<Card><div children={"<Card />"} /></Card>'), []);
 });
 
 test("img-no-alt accepts Angular [alt] bindings and Svelte {alt} shorthand", () => {
