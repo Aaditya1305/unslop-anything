@@ -1616,7 +1616,10 @@ const rules = [
         hits.push(m.index);
       }
       if (!/focus-visible/.test(code)) {
-        for (const m of matches(/outline:\s*(?:["']?none["']?|0\b)/, code)) hits.push(m.index);
+        // `0\b` alone also matches the 0 of a decimal width (`outline: 0.125rem solid`,
+        // a visible ring), so the width must be zero to its end (`0`, `0px`, `0.0rem`, `.0em`),
+        // in any unit, with no dot, digit or letter after it (#359).
+        for (const m of matches(/outline:\s*(?:["']?none["']?|(?:0+(?:\.0*)?|\.0+)(?:[a-z]+)?(?![\w.]))/i, code)) hits.push(m.index);
         // The longhand: `outline-style: none` in CSS and `outlineStyle: "none"`
         // in a JS style object (#250) remove the focus outline just the same.
         for (const m of matches(/outline-style\s*:\s*["']?none\b["']?|outlineStyle\s*:\s*["']?none\b["']?/, code)) hits.push(m.index);
