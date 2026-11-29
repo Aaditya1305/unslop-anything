@@ -3636,6 +3636,13 @@ test("drawer-nav catches @expo/vector-icons bars icon name (issue #337)", () => 
   assert.deepStrictEqual(drawerLines('<FontAwesome name="bars-progress" size={24} />\n'), []);
 });
 
+test("slop-gradient's fix points to the Brand section of .unslop-anything/chart.md (issue #362)", () => {
+  const { fix } = rules.find((r) => r.id === "slop-gradient");
+  assert.match(fix, /\.unslop-anything\/chart\.md/);
+  assert.match(fix, /Brand/);
+  assert.doesNotMatch(fix, /decisions\.md/);
+});
+
 test("clickable-div catches click handlers on i and svg icon elements (issue #358)", () => {
   const clickLines = (src, file = "Toast.tsx") =>
     scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "clickable-div").map((f) => f.line);
