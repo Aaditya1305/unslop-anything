@@ -3636,6 +3636,55 @@ test("drawer-nav catches @expo/vector-icons bars icon name (issue #337)", () => 
   assert.deepStrictEqual(drawerLines('<FontAwesome name="bars-progress" size={24} />\n'), []);
 });
 
+test("sparkle-icon catches Material Design Icons' creation icon (issue #357)", () => {
+  const sparkleLines = (src, file, kind) =>
+    scanSource(src, file, { kind }).filter((f) => f.rule === "sparkle-icon").map((f) => f.line);
+
+  // @mdi/font class names, as in Vuetify's prepend-icon.
+  for (const name of ["mdi-creation", "mdi-creation-outline"]) {
+    assert.deepStrictEqual(sparkleLines(`<template>\n  <v-btn prepend-icon="${name}">Ask</v-btn>\n</template>\n`, "AskButton.vue", "web"), [2], name);
+    assert.deepStrictEqual(sparkleLines(`<i class="mdi ${name}"></i>\n`, "ask.html", "web"), [1], name);
+  }
+  // @mdi/js path exports.
+  for (const name of ["mdiCreation", "mdiCreationOutline"]) {
+    assert.deepStrictEqual(sparkleLines(`import { ${name} } from "@mdi/js";\n`, "icons.ts", "web"), [1], name);
+  }
+  // MaterialCommunityIcons in @expo/vector-icons, and icon= attributes.
+  for (const attr of ['name="creation"', "name='creation'", 'icon="creation"', 'name="creation-outline"', 'icon="creation-outline"']) {
+    assert.deepStrictEqual(sparkleLines(`<MaterialCommunityIcons ${attr} size={20} />\n`, "AskButton.tsx", "mobile"), [1], attr);
+  }
+  // Spaces around =, a static JSX string, other icon components, and handlers before the name.
+  for (const src of [
+    '<MaterialCommunityIcons name = "creation" />\n',
+    '<MaterialCommunityIcons name={"creation"} />\n',
+    "<MaterialCommunityIcons icon={ 'creation-outline' } />\n",
+    '<ion-icon name="creation"></ion-icon>\n',
+    '<Icon name="creation" />\n',
+    '<MaterialCommunityIcons onPress={() => ask()} name="creation" />\n',
+    '<MaterialCommunityIcons onPress={() => count < 2 && ask()} name="creation" />\n',
+    '<MaterialCommunityIcons onPress={() => count > 2 && ask()} name="creation" />\n',
+  ]) {
+    assert.deepStrictEqual(sparkleLines(src, "AskButton.tsx", "mobile"), [1], src);
+  }
+
+  // creation as an ordinary word stays quiet.
+  for (const src of [
+    'const sort = { sortBy: "creation" };\n',
+    '<Select name="creationDate" />\n',
+    '<input name="creation-date" />\n',
+    // a form field named creation is not an icon
+    '<input name="creation" />\n',
+    '<TextField name={"creation"} label="Created" />\n',
+    // a braced value that goes on past the string is some other name
+    '<MaterialCommunityIcons name={"creation" + "Date"} />\n',
+    "<MaterialCommunityIcons icon={'creation' + suffix} />\n",
+    "const mdiCreationDate = 1;\n",
+    '<i class="mdi mdi-creation-date"></i>\n',
+  ]) {
+    assert.deepStrictEqual(sparkleLines(src, "a.tsx", "web"), [], src);
+  }
+});
+
 test("focus-removed leaves a decimal outline width like outline: 0.125rem alone (issue #359)", () => {
   const focusLines = (src) =>
     scanSource(src, "focus.css", { kind: "web" }).filter((f) => f.rule === "focus-removed").map((f) => f.line);
