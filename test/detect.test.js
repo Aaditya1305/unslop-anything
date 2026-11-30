@@ -711,6 +711,39 @@ test("slop-gradient reads hsl() hues in turn, rad and grad (issue #173)", () => 
   for (const classes of quiet) assert.deepStrictEqual(lines(div(classes), "Hero.tsx"), [], classes);
 });
 
+test("slop-gradient reads oklch() and oklab() stops", () => {
+  const rulesFor = (stops) => scanSource(`.hero { background: linear-gradient(135deg, ${stops}); }\n`, "a.css").map((f) => f.rule).filter((r) => r === "slop-gradient");
+  const flagged = [
+    "oklch(0.6 0.25 290), oklch(0.7 0.2 330)", // purple to pink
+    "oklch(65.6% 0.241 354.308), white", // Tailwind v4 pink-500
+    "oklch(0.585 0.233 277.117), white", // Tailwind v4 indigo-500
+    "oklch(60% 0.25 290deg / 0.8), white",
+    "oklch(0.6 0.25 0.8turn), white",
+    "oklab(0.6 0.1 -0.2), white", // purple
+    "oklab(65% 50% -12.5%), white", // pink
+    "oklch(6e-1 0.25 290), white", // scientific notation
+    "oklch(60% 2.5E-1 2.9e2), white",
+  ];
+  for (const stops of flagged) assert.deepStrictEqual(rulesFor(stops), ["slop-gradient"], stops);
+  const quiet = [
+    "oklch(0.5 0 0), white", // neutral
+    "oklch(0.5 0.03 300), white", // a near-gray with a purple cast
+    "oklch(0.5 none 300), white",
+    "oklch(0.7 0.15 180), oklch(0.72 0.19 150)", // teal to green
+    "oklch(0.623 0.214 259.815), white", // Tailwind v4 blue-500
+    "oklab(0.6 -0.1 0.05), white", // green
+    "oklch(0 0.5 290), white", // lightness 0 is black
+    "oklch(100% 0.5 290), black", // lightness 1 is white
+    "oklch(-0.2 0.5 290), white", // clamped to black
+    "oklch(0.6 -0.25 110), white", // negative chroma is 0
+  ];
+  for (const stops of quiet) assert.deepStrictEqual(rulesFor(stops), [], stops);
+  // Tailwind arbitrary stops write spaces as underscores.
+  const lines = (src) => scanSource(src, "Hero.tsx").filter((f) => f.rule === "slop-gradient").map((f) => f.line);
+  assert.deepStrictEqual(lines('<div className="bg-linear-to-r from-[oklch(0.6_0.25_290)] to-white" />\n'), [1]);
+  assert.deepStrictEqual(lines('<div className="bg-linear-to-r from-[oklch(0.7_0.15_180)] to-white" />\n'), []);
+});
+
 test("slop-gradient reads CSS named colors in the slop band (issue #163)", () => {
   const rulesFor = (src) => scanSource(src, "a.css").map((f) => f.rule).filter((r) => r === "slop-gradient");
   for (const name of ["rebeccapurple", "mediumpurple", "blueviolet", "darkviolet", "darkorchid", "mediumorchid", "hotpink", "deeppink", "mediumvioletred", "RebeccaPurple"]) {
