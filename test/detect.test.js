@@ -840,6 +840,20 @@ test("slop-gradient reads oklch() and oklab() stops", () => {
   assert.deepStrictEqual(lines('<div className="bg-linear-to-r from-[oklch(0.7_0.15_180)] to-white" />\n'), []);
 });
 
+test("slop-gradient reads conic gradients (issue #373)", () => {
+  const rulesFor = (src, file = "a.css") => scanSource(src, file).map((f) => f.rule).filter((r) => r === "slop-gradient");
+  const flagged = [
+    ".b { background: conic-gradient(from 0deg, #8b5cf6, #ec4899, #8b5cf6); }\n",
+    ".b { background: repeating-conic-gradient(#7c3aed 0 10deg, #db2777 10deg 20deg); }\n",
+    ".c { background: repeating-linear-gradient(45deg, #7c3aed 0 10px, #db2777 10px 20px); }\n",
+  ];
+  for (const src of flagged) assert.deepStrictEqual(rulesFor(src), ["slop-gradient"], src);
+  assert.deepStrictEqual(rulesFor(".b { background: conic-gradient(from 0deg, #e4e4e7, #a1a1aa, #e4e4e7); }\n"), []);
+  assert.deepStrictEqual(rulesFor('<div className="bg-[conic-gradient(#8b5cf6,#ec4899)]" />\n', "Hero.tsx"), ["slop-gradient"]);
+  assert.deepStrictEqual(rulesFor('const g = ctx.createConicGradient(0, 100, 100);\ng.addColorStop(0, "#7c3aed");\ng.addColorStop(1, "#ec4899");\n', "a.js"), ["slop-gradient"]);
+  assert.deepStrictEqual(rulesFor('const g = ctx.createConicGradient(0, 100, 100);\ng.addColorStop(0, "#ffffff");\ng.addColorStop(1, "#f4f4f5");\n', "a.js"), []);
+});
+
 test("slop-gradient flags SwiftUI MeshGradient (issue #375)", () => {
   const lines = (src, file) => scanSource(src, file).filter((f) => f.rule === "slop-gradient").map((f) => f.line);
   assert.deepStrictEqual(lines("Rectangle().fill(MeshGradient(width: 2, height: 2, points: [...], colors: [.indigo, .purple, .pink, .blue]))\n", "a.swift"), [1]);
