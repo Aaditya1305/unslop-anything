@@ -1198,6 +1198,94 @@ const rules = [
           const both = new RegExp(`\\bw-${dim}`).test(m[0]) && new RegExp(`\\bh-${dim}`).test(m[0]);
           if (/\brounded-full\b/.test(m[0]) && (both || new RegExp(`\\bsize-${dim}`).test(m[0]))) hits.push(m.index);
         }
+        // Arbitrary Tailwind sizes: w-[6px] h-[6px] and size-[8px] with rounded-full.
+        // The lookbehind keeps min-w-[8px] and max-h-[8px] from supplying a dimension.
+        const tailwindSize = (name) => new RegExp(`(?<![-\\w])${name}-\\[(\\d+(?:\\.\\d+)?)px\\]`);
+        for (const m of matches(/["'`][^"'`\n]*\b(?:[wh]|size)-\[\d+(?:\.\d+)?px\][^"'`\n]*["'`]/, code)) {
+          if (!/\brounded-full\b/.test(m[0])) continue;
+          const w = tailwindSize("w").exec(m[0]);
+          const h = tailwindSize("h").exec(m[0]);
+          const s = tailwindSize("size").exec(m[0]);
+          const width = w ? +w[1] : s ? +s[1] : NaN;
+          const height = h ? +h[1] : s ? +s[1] : NaN;
+          if (small(width) && width === height) hits.push(m.index);
+        }
+      }
+      if (stack === "css" || stack === "web") {
+        // Plain CSS declarations in one rule or one inline style attribute.
+        // Resolve overrides by source order and !important before measuring, so
+        // min-/max- prefixes and nested rules cannot supply a dimension or radius.
+        const num = "(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
+        const valueRx = new RegExp(`^(${num})(px|rem|%)$`, "i");
+        const parse = (v) => {
+          const m = valueRx.exec(v.trim());
+          return m ? { n: +m[1], unit: m[2].toLowerCase() } : null;
+        };
+        const px = (v, unit) => (unit === "rem" ? v * 16 : v);
+        const effective = (text, prop) => {
+          const re = new RegExp(`(?:^|[;{])\\s*(?<![-\\w])${prop}\\s*:\\s*([^;}]+)`, "gi");
+          let best = null;
+          for (const m of matches(re, text)) {
+            const important = /!\s*important\b/i.test(m[1]);
+            const d = { raw: m[1].replace(/!\s*important\b/i, "").trim(), important };
+            if (!best || (d.important && !best.important) || d.important === best.important) best = d;
+          }
+          return best;
+        };
+        const measure = (d) => {
+          if (!d) return NaN;
+          const p = parse(d.raw);
+          if (!p || p.unit === "%") return NaN;
+          return px(p.n, p.unit);
+        };
+        const scope = (index) => {
+          const open = code.lastIndexOf("{", index);
+          if (open === -1 || code.lastIndexOf("}", index) > open) {
+            const a = code.lastIndexOf("style=", index);
+            if (a === -1) return null;
+            const q = code[a + 6];
+            if (q !== '"' && q !== "'") return null;
+            const to = code.indexOf(q, a + 7);
+            if (to === -1 || to < index) return null;
+            return { text: code.slice(a + 7, to), key: "s" + a };
+          }
+          let depth = 0, close = -1;
+          for (let i = open; i < code.length; i++) {
+            if (code[i] === "{") depth++;
+            else if (code[i] === "}") { depth--; if (depth === 0) { close = i; break; } }
+          }
+          let text = code.slice(open + 1, close === -1 ? code.length : close);
+          const nested = text.indexOf("{");
+          if (nested !== -1) text = text.slice(0, nested);
+          return { text, key: "b" + open };
+        };
+        const round = (d, w) => {
+          if (!d) return false;
+          const groups = d.raw.split("/").map((g) => g.trim().split(/\s+/).filter(Boolean));
+          if (!groups.length || groups.some((g) => !g.length)) return false;
+          return groups.every((g) => {
+            const corners = g.length === 1 ? [g[0], g[0], g[0], g[0]]
+              : g.length === 2 ? [g[0], g[1], g[0], g[1]]
+              : g.length === 3 ? [g[0], g[1], g[2], g[1]]
+              : g.length === 4 ? g : null;
+            return corners && corners.every((c) => {
+              const p = parse(c);
+              if (!p) return false;
+              return p.unit === "%" ? p.n >= 50 : px(p.n, p.unit) >= w / 2;
+            });
+          });
+        };
+        const seen = new Set();
+        const widthRx = new RegExp(`(?:^|[;{"'])\\s*(?<![-\\w])width\\s*:\\s*[^;}]+`, "gi");
+        for (const m of matches(widthRx, code)) {
+          const r = scope(m.index);
+          if (!r || seen.has(r.key)) continue;
+          seen.add(r.key);
+          const w = measure(effective(r.text, "width"));
+          if (!small(w)) continue;
+          if (measure(effective(r.text, "height")) !== w) continue;
+          if (round(effective(r.text, "border-radius"), w)) hits.push(m.index);
+        }
       }
       if (stack === "swift") {
         for (const m of matches(/\bCircle\(\)/, code)) {
