@@ -582,6 +582,61 @@ function walkTag(text, from, own, onExpression) {
   return -1;
 }
 
+function exactIoniconSparkleValue(value, isAngularBinding = false) {
+  const variants = /^(?:sparkles(?:-outline|-sharp)?|sparkles(?:Outline|Sharp))$/;
+  let candidate = value.trim();
+  if (candidate.startsWith("{") && candidate.endsWith("}")) {
+    candidate = candidate.slice(1, -1).trim();
+    if (variants.test(candidate)) return true;
+  }
+  const quoted = /^(?:"([^"\\]*)"|'([^'\\]*)'|`([^`\\]*)`)$/;
+  const inner = quoted.exec(candidate);
+  if (inner) candidate = inner[1] ?? inner[2] ?? inner[3];
+  // Angular bindings are themselves quoted in templates, so unwrap one
+  // additional exact string literal (for example [icon]="'sparkles-outline'").
+  // Plain name attributes treat those apostrophes as part of the literal value.
+  if (isAngularBinding) {
+    const nested = quoted.exec(candidate);
+    if (nested) candidate = nested[1] ?? nested[2] ?? nested[3];
+  }
+  return variants.test(candidate);
+}
+
+function isOwnTagAttribute(text, from, index) {
+  let depth = 0;
+  let quote = null;
+  for (let i = from; i < index; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\" && depth > 0) i++;
+      else if (c === quote) quote = null;
+    } else if (c === "/" && depth > 0 && regexInExpression(text, i)) {
+      i = skipRegex(text, i) - 1;
+    } else if (c === '"' || c === "'" || (depth > 0 && c === "`")) quote = c;
+    else if (c === "{") depth++;
+    else if (c === "}" && depth > 0) depth--;
+  }
+  return depth === 0 && quote === null;
+}
+
+function containingTagName(text, index) {
+  const starts = /<([A-Za-z][\w:.-]*)(?=[\s/>])/g;
+  let owner = null;
+  let match;
+  while ((match = starts.exec(text)) && match.index < index) {
+    const from = match.index + match[0].length;
+    const expressions = [];
+    const end = walkTag(text, from, undefined, (open, close) => expressions.push([open, close]));
+    if (end <= index || end === -1) continue;
+    if (!isOwnTagAttribute(text, from, index)) continue;
+    if (hasUnexpectedOpenAngle(text, from, end, expressions)) continue;
+    // The last still-open candidate owns the attribute. An inner tag in an
+    // earlier JSX expression has already ended and therefore cannot own it.
+    owner = match[1];
+  }
+  return owner;
+}
+
 // isRegexStart, plus the slash right after an arrow (() => /x/.test(v)).
 function regexInExpression(text, i) {
   let j = i - 1;
@@ -1259,15 +1314,36 @@ const rules = [
       // <input name="creation"> names a form field.
       // A value in braces must be the whole expression: {"creation"}, not {"creation" + "Date"}.
       const mdi = /(?<![\w-])mdi-creation(?:-outline)?(?![\w-])|\bmdiCreation(?:Outline)?\b|\b(name|icon)\s*=\s*(?:["']creation(?:-outline)?["']|\{\s*["']creation(?:-outline)?["']\s*\})/;
+      // Ionicons names its variants sparkles, sparkles-outline and sparkles-sharp (#376). The
+      // hyphen suffix is only a name on an icon, so a name or icon attribute needs an icon tag,
+      // as with mdi. A React import from "ionicons/icons" names the camelCase variants.
+      const ionicons = /(?<![\w:-])(\[(?:name|icon)\]|(?:name|icon))(?![\w:-])\s*=\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\{[^{}]*\})/;
+      const ioniconsImport = /\bimport\s*\{([^}]*)\}\s*from\s*["']ionicons\/icons["']/;
       const re = /\bauto_awesome\b|\bAutoAwesome(?:Outlined|Rounded|Sharp|TwoTone)?(?:Icon)?\b|\bSparkles\b|\bSparklesIcon\b|\bSparkle\b|\bSparkleIcon\b|\bSparkles?FillIcon\b|\bSparks(?:Solid)?\b|\bIconSparkles\b|\bWandSparkles\b|\bWandSparklesIcon\b|✨|\b(?:Hi(?:Outline|Mini)?|Lu|Tb|Pi|Bs|Io|Ri)Sparkles?(?:Fill|Line|Outline|Sharp|Bold|Duotone|Light|Thin)?\b|\bRiSparkling(?:2)?(?:Fill|Line)?\b|\bMd(?:Outline|Round|Sharp|TwoTone)?AutoAwesome\b|\bfa(?:WandMagic)?Sparkles\b|(?<![\w-])fa-(?:wand-magic-)?sparkles(?![\w-])|(?<![\w-])ri-sparkling(?:-2)?-(?:line|fill)(?![\w-])|\bBsStars\b|(?<![\w-])bi-stars(?![\w-])|\bSparkle(?:\d{2})?(?:Regular|Filled)\b/;
       const hits = [...matches(re, code)].map((m) => m.index);
-      for (const m of matches(mdi, code)) {
-        if (m[1] === "name") {
-          // The owning tag is the last < that starts a tag name, so `count < 2` in a handler is skipped.
-          const tag = [...code.slice(Math.max(0, m.index - 2000), m.index).matchAll(/<([A-Za-z][\w.:-]*)/g)].pop();
-          if (!/icon/i.test(tag?.[1] ?? "")) continue;
+      for (const pattern of [mdi, ionicons]) {
+        for (const m of matches(pattern, code)) {
+          if (pattern === ionicons && !exactIoniconSparkleValue(
+            m[0].slice(m[0].indexOf("=") + 1), m[1].startsWith("[")
+          )) continue;
+          if (pattern === mdi ? m[1] === "name" : pattern === ionicons) {
+            // `name` and Ionicons attributes only count on icon components.
+            const tagName = pattern === ionicons
+              ? containingTagName(code, m.index)
+              : [...code.slice(Math.max(0, m.index - 2000), m.index).matchAll(/<([A-Za-z][\w.:-]*)/g)].pop()?.[1];
+            if (!/icon/i.test(tagName ?? "")) continue;
+          }
+          hits.push(m.index);
         }
-        hits.push(m.index);
+      }
+      for (const m of matches(ioniconsImport, code)) {
+        let offset = m[0].indexOf("{") + 1;
+        for (const specifier of m[1].split(",")) {
+          if (/^\s*sparkles(?:Outline|Sharp)?(?:\s+as\s+[\w$]+)?\s*$/.test(specifier)) {
+            hits.push(m.index + offset + specifier.search(/\S/));
+          }
+          offset += specifier.length + 1;
+        }
       }
 
       for (const literal of stringLiterals(code, stack)) {
