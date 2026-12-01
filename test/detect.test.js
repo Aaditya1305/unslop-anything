@@ -1375,6 +1375,26 @@ test("img-no-alt flags TDesign <t-image> and <TImage> without alt, and ignores <
   assert.deepStrictEqual(rulesFor('<template>\n  <t-image-viewer :images="imgs" />\n  <TImageViewer :images="imgs" />\n</template>\n'), []);
 });
 
+test("img-no-alt flags shadcn/Radix AvatarImage and Avatar.Image without alt, and ignores AvatarFallback", () => {
+  const rulesFor = (src) => scanSource(src, "UserMenu.tsx").map((f) => f.rule);
+  // Flagged: the exact lines from the issue.
+  assert.deepStrictEqual(rulesFor('<Avatar><AvatarImage src={user.avatar} /><AvatarFallback>KY</AvatarFallback></Avatar>\n'), ["img-no-alt"]);
+  assert.deepStrictEqual(rulesFor("<AvatarPrimitive.Image src={user.avatar} />\n"), ["img-no-alt"]);
+  assert.deepStrictEqual(rulesFor("<Avatar.Image src={user.avatar} />\n"), ["img-no-alt"]);
+  // Unflagged: alt present, or alt="" for decoration.
+  assert.deepStrictEqual(rulesFor("<AvatarImage src={user.avatar} alt={user.name} />\n"), []);
+  assert.deepStrictEqual(rulesFor('<AvatarImage src={user.avatar} alt="" />\n'), []);
+  assert.deepStrictEqual(rulesFor("<AvatarPrimitive.Image src={user.avatar} alt={user.name} />\n"), []);
+  assert.deepStrictEqual(rulesFor('<Avatar.Image src={user.avatar} alt="" />\n'), []);
+  // An `alt` reference inside another attribute's expression is not an alt attribute.
+  assert.deepStrictEqual(rulesFor("<AvatarImage src={user.avatar} title={alt} />\n"), ["img-no-alt"]);
+  assert.deepStrictEqual(rulesFor('<img src="/hero.png" title={alt} />\n'), ["img-no-alt"]);
+  // A top-level spread or Svelte shorthand still supplies alt.
+  assert.deepStrictEqual(rulesFor("<AvatarImage src={user.avatar} {...props} />\n"), []);
+  // Text fallback is not an image.
+  assert.deepStrictEqual(rulesFor("<AvatarFallback>KY</AvatarFallback>\n"), []);
+});
+
 test("img-no-alt ignores role=presentation and role=none", () => {
   const rulesFor = (src) => scanSource(src, "a.tsx").map((f) => f.rule);
   assert.deepStrictEqual(rulesFor('<img src="b.png" role="presentation" />\n'), []);
