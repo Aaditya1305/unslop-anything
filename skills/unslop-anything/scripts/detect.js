@@ -2176,11 +2176,52 @@ const rules = [
     id: "icon-tile",
     family: "looks-generated",
     severity: "minor",
-    stacks: ["js", "web", "swift", "kotlin"],
+    stacks: ["js", "web", "swift", "kotlin", "dart"],
     message: "Icon in a tinted rounded square, the generated default for every row and feature card.",
     fix: "Put the icon inline in the text color, or drop it. Keep a tile only where the shape carries meaning, like an app icon.",
     find({ code, stack }) {
       const hits = [];
+      if (stack === "dart") {
+        const flat = (s) => {
+          let depth = 0;
+          let out = "";
+          for (const ch of s) {
+            if ("([{".includes(ch)) depth++;
+            out += depth > 1 ? " " : ch;
+            if (")]}".includes(ch)) depth--;
+          }
+          return out;
+        };
+        const inRange = (n, lo, hi) => n >= lo && n <= hi;
+        for (const m of matches(/\bContainer\s*\(/, code)) {
+          const open = m.index + m[0].length - 1;
+          const window = code.slice(open, open + 1500);
+          const close = closeIndex(window, 0);
+          if (close === -1) continue;
+          const args = window.slice(0, close);
+          const top = flat(args);
+          const width = /(?<![\w.])width:\s*(\d+(?:\.\d+)?)/.exec(top);
+          const height = /(?<![\w.])height:\s*(\d+(?:\.\d+)?)/.exec(top);
+          if (!width || !height || !inRange(+width[1], 28, 56) || !inRange(+height[1], 28, 56)) continue;
+          const child = /(?<![\w.])child:/.exec(top);
+          if (!child || !/^child:\s*(?:const\s+)?(?:Center\s*\(\s*child:\s*(?:const\s+)?)?Icon\s*\(/.test(args.slice(child.index))) continue;
+          const deco = /(?<![\w.])decoration:\s*(?:const\s+)?BoxDecoration\b/.exec(top);
+          const dOpen = deco ? args.indexOf("(", deco.index) : -1;
+          if (dOpen === -1) continue;
+          const d = args.slice(dOpen, closeIndex(args, dOpen));
+          const dTop = flat(d);
+          if (/\bshape:\s*BoxShape\.circle/.test(dTop) || !/(?<![\w.])borderRadius:/.test(dTop)) continue;
+          const color = /(?<![\w.])color:/.exec(dTop);
+          if (!color) continue;
+          const comma = dTop.indexOf(",", color.index);
+          const c = d.slice(color.index, comma === -1 ? undefined : comma);
+          const opacity = /\.withOpacity\(\s*(\d*\.?\d+)\s*\)/.exec(c);
+          const values = /\.withValues\([^)]*?\balpha:\s*(\d*\.?\d+)/.exec(c);
+          const alpha = /\.withAlpha\(\s*(\d+)\s*\)/.exec(c);
+          if ((opacity && inRange(+opacity[1], 0.05, 0.2)) || (values && inRange(+values[1], 0.05, 0.2)) || (alpha && inRange(+alpha[1], 13, 51))) hits.push(m.index);
+        }
+        return hits;
+      }
       if (stack === "kotlin") {
         for (const m of matches(/\b(?:Box|Surface)\s*\(/, code)) {
           const window = code.slice(m.index + m[0].length - 1, m.index + 800);
