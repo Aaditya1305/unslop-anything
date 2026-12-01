@@ -330,8 +330,15 @@ function blankComments(text, stack) {
       }
     }
     if (c === "/" && next === "/") {
-      // Skip URLs such as https:// outside quotes.
+      // Skip URLs such as https:// outside quotes. CSS also permits
+      // protocol-relative URLs in url(...); skip the whole unquoted URL so
+      // slashes in its path are not mistaken for a line comment.
       if (text[i - 1] === ":") { i += 2; continue; }
+      if ((stack === "css" || stack === "web") && /\burl\(\s*$/i.test(text.slice(0, i))) {
+        const end = text.indexOf(")", i + 2);
+        i = end === -1 ? text.length : end + 1;
+        continue;
+      }
       const end = text.indexOf("\n", i);
       const stop = end === -1 ? text.length : end;
       blank(i, stop);
@@ -762,6 +769,154 @@ function* matches(re, text) {
     yield m;
     if (m[0] === "") g.lastIndex++;
   }
+}
+
+// The CSS to read, with its offset in code. A stylesheet is all CSS. A web
+// file (html, vue, svelte, astro) only counts inside <style> blocks, so an
+// object literal in a script is not read as a rule.
+function stylesheets(code, stack) {
+  if (stack === "css") return [{ text: code, offset: 0 }];
+  if (stack !== "web") return [];
+  return [...matches(/<style\b[^>]*>([\s\S]*?)<\/style>/i, code)].map((m) => ({
+    text: m[1],
+    offset: m.index + m[0].indexOf(">") + 1,
+  }));
+}
+
+function splitCssValue(value, separator) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") quote = char;
+    else if (char === "(") depth++;
+    else if (char === ")" && depth > 0) depth--;
+    else if (char === separator && depth === 0) {
+      parts.push(value.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
+
+function cssTokens(value) {
+  const tokens = [];
+  let token = "";
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  for (const char of value) {
+    if (escaped) {
+      token += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      token += char;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      token += char;
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") {
+      quote = char;
+      token += char;
+    } else if (char === "(") {
+      depth++;
+      token += char;
+    } else if (char === ")") {
+      depth = Math.max(0, depth - 1);
+      token += char;
+    } else if (/\s/.test(char) && depth === 0) {
+      if (token) tokens.push(token);
+      token = "";
+    } else token += char;
+  }
+  if (token) tokens.push(token);
+  return tokens;
+}
+
+const DECORATIVE_ANIMATION_NAME = /(?:^|[-_])(?:pulse|ping|bounce|glow|breathe)(?:$|[-_])/i;
+const LOADING_ANIMATION_NAME = /(?:^|[-_])(?:spin|loader|loading|skeleton|shimmer)(?:$|[-_])/i;
+
+function decorativeAnimationName(value) {
+  const name = value.trim().replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, "$1$2");
+  return DECORATIVE_ANIMATION_NAME.test(name) ? name : null;
+}
+
+function animationShorthand(value) {
+  return splitCssValue(value, ",").map((item) => {
+    const tokens = cssTokens(item);
+    const name = tokens.map(decorativeAnimationName).find(Boolean) || null;
+    const infinite = tokens.some((token) => token.toLowerCase() === "infinite");
+    return { name, infinite };
+  });
+}
+
+function hasDecorativeLoop(selector, body) {
+  const isLoadingSelector = (part) => /\b(?:spin|loader|loading|skeleton|shimmer)/i.test(part);
+  if (splitCssValue(selector, ",").every(isLoadingSelector)) return false;
+
+  const effective = {
+    name: null,
+    count: null,
+  };
+  let order = 0;
+  const set = (key, value, important) => {
+    const current = effective[key];
+    if (!current || Number(important) > Number(current.important) ||
+        (important === current.important && order >= current.order)) {
+      effective[key] = { value, important, order };
+    }
+  };
+
+  const uncommentedBody = body.replace(/\/\*[\s\S]*?\*\//g, " ");
+  for (const declaration of splitCssValue(uncommentedBody, ";")) {
+    const match = /^\s*(animation(?:-name|-iteration-count)?)\s*:\s*([\s\S]*?)\s*$/i.exec(declaration);
+    order++;
+    if (!match) continue;
+
+    const property = match[1].toLowerCase();
+    let value = match[2].trim();
+    const important = /!\s*important\s*$/i.test(value);
+    value = value.replace(/!\s*important\s*$/i, "").trim();
+
+    if (property === "animation") {
+      const items = animationShorthand(value);
+      set("name", items.map((item) => item.name), important);
+      set("count", items.map((item) => item.infinite), important);
+    } else if (property === "animation-name") {
+      set("name", splitCssValue(value, ",").map(decorativeAnimationName), important);
+    } else {
+      set("count", splitCssValue(value, ",").map((item) => item.toLowerCase() === "infinite"), important);
+    }
+  }
+
+  const names = effective.name?.value || [];
+  const counts = effective.count?.value || [];
+  if (!names.length || !counts.length) return false;
+  return names.some((name, index) => Boolean(
+    name && !LOADING_ANIMATION_NAME.test(name) && counts[index % counts.length],
+  ));
 }
 
 // True when the `brush =` at `index` sits inside a TextStyle(...) or
@@ -2076,14 +2231,24 @@ const rules = [
     id: "decorative-pulse",
     family: "motion",
     severity: "minor",
-    stacks: ["js", "web"],
+    stacks: ["js", "web", "css"],
     message: "Pulsing or pinging element that is not a loading skeleton.",
     fix: "Animate only what is live or loading. Remove looping motion from badges, dots, and buttons.",
-    find({ code }) {
+    find({ code, stack }) {
       const hits = [];
-      for (const m of matches(/["'`][^"'`\n]*\banimate-(?:pulse|ping)\b[^"'`\n]*["'`]/, code)) {
+      if (stack !== "css") for (const m of matches(/["'`][^"'`\n]*\banimate-(?:pulse|ping|bounce)\b[^"'`\n]*["'`]/, code)) {
         if (/\banimate-pulse\b/.test(m[0]) && /\bbg-(?:gray|slate|zinc|neutral|stone|muted)\b|skeleton/i.test(m[0])) continue;
         hits.push(m.index);
+      }
+      // Plain CSS (#383): a rule whose animation loops forever on a decorative
+      // keyframe name. Spinners and loaders are left alone. Guards do not matter here.
+      for (const sheet of stylesheets(code, stack)) {
+        for (const m of matches(/[^{};]*\{([^{}]*)\}/, sheet.text)) {
+          const body = m[1];
+          const selector = m[0].slice(0, m[0].indexOf("{"));
+          if (!hasDecorativeLoop(selector, body)) continue;
+          hits.push(sheet.offset + m.index + m[0].length - m[0].trimStart().length);
+        }
       }
       return hits;
     },
