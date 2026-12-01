@@ -1752,6 +1752,55 @@ test("focus-removed treats Tailwind's outline-0 like outline-none (issue #283)",
   assert.deepStrictEqual(rulesFor('<input className="focus:outline-2 focus:outline-offset-0" />\n'), []);
 });
 
+test("focus-removed treats focus:ring-0 and focus:shadow-none as removals, not replacements (issue #398)", () => {
+  const lines = (src, file = "Form.tsx") => scanSource(src, file).filter((f) => f.rule === "focus-removed").map((f) => f.line);
+  // Issue #398 repro:
+  const repro = [
+    "export const A = () => (",
+    "  <>",
+    '    <button className="focus:outline-none focus:ring-0">a</button>',
+    '    <input className="outline-none focus:ring-0 focus:border-transparent" />',
+    '    <button className="focus:outline-none focus:shadow-none">b</button>',
+    '    <button className="focus-visible:outline-none focus-visible:ring-0">c</button>',
+    '    <button className="focus:outline-none focus:ring-2">ok</button>',
+    "  </>",
+    ");",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(lines(repro), [3, 4, 5, 6]);
+  // Each removal class on its own is not a replacement focus style either.
+  assert.deepStrictEqual(lines('<input className="focus:outline-none focus:ring-transparent" />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className="focus:outline-none focus:border-0" />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className="focus-visible:outline-none focus-visible:shadow-none" />\n'), [1]);
+  // A real ring on keyboard focus stays quiet even with a removal elsewhere.
+  assert.deepStrictEqual(lines('<button className="focus:outline-none focus-visible:ring-2 focus:ring-0" />\n'), []);
+  // A replacement in another string of the same cn(...) call still counts,
+  // but a replacement on a different element does not.
+  assert.deepStrictEqual(lines('<input className={cn("focus:outline-none", "focus:ring-2")} />\n'), []);
+  assert.deepStrictEqual(lines('<input className={cn("focus:outline-none", "focus:ring-0")} />\n'), [1]);
+  assert.deepStrictEqual(lines('<button className="focus:outline-none" /><button className="focus:ring-2" />\n'), [1]);
+  // A cn(...) call starting far before the matched string still counts:
+  // the lookup has no distance cap, but a closed call is a separate call.
+  const filler = "px-4 ".repeat(90);
+  assert.deepStrictEqual(lines(`<input className={cn("${filler}", "focus:outline-none", "focus:ring-2")} />\n`), []);
+  assert.deepStrictEqual(lines(`<input className={cn("focus:ring-2", "${filler}", "focus:outline-none")} />\n`), []);
+  assert.deepStrictEqual(lines('<input className={cn("focus:outline-none")} /><input className={cn("focus:ring-2")} />\n'), [1]);
+  // Unconditional string concatenation on the same element counts, in either
+  // order; a removal in the other string does not, a conditional branch does
+  // not, and a neighbouring element's classes do not.
+  assert.deepStrictEqual(lines('<input className={"outline-none " + "focus:ring-2"} />\n'), []);
+  assert.deepStrictEqual(lines('<input className={"focus:ring-2" + " outline-none"} />\n'), []);
+  assert.deepStrictEqual(lines('<input className={"outline-none " + "focus:ring-0"} />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className={cond ? "outline-none" : "focus:ring-2"} />\n'), []);
+  assert.deepStrictEqual(lines('<button className={"focus:outline-none"} /><button className={"focus:ring-2"} />\n'), [1]);
+  // Stacked variants before the focus variant are still removals, while a
+  // nonzero ring under the same stacked variants is still a replacement.
+  assert.deepStrictEqual(lines('<input className="focus:outline-none sm:focus:ring-0" />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className="focus:outline-none sm:focus-visible:ring-0" />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className="focus:outline-none md:hover:focus:shadow-none" />\n'), [1]);
+  assert.deepStrictEqual(lines('<input className="focus:outline-none sm:focus:ring-2" />\n'), []);
+});
+
 test("focus-removed flags outline: none and outline: 0 in JS/TS files (issue #225)", () => {
   const lines = (src, file = "Field.tsx") => scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "focus-removed").map((f) => f.line);
   // Issue #225 repro:
