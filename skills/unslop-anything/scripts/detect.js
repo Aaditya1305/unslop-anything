@@ -2176,11 +2176,24 @@ const rules = [
     id: "icon-tile",
     family: "looks-generated",
     severity: "minor",
-    stacks: ["js", "web", "swift"],
+    stacks: ["js", "web", "swift", "kotlin"],
     message: "Icon in a tinted rounded square, the generated default for every row and feature card.",
     fix: "Put the icon inline in the text color, or drop it. Keep a tile only where the shape carries meaning, like an app icon.",
     find({ code, stack }) {
       const hits = [];
+      if (stack === "kotlin") {
+        for (const m of matches(/\b(?:Box|Surface)\s*\(/, code)) {
+          const window = code.slice(m.index + m[0].length - 1, m.index + 800);
+          const close = closeIndex(window, 0);
+          if (close === -1 || !/^\s*\{\s*Icon\s*\(/.test(window.slice(close))) continue;
+          const around = window.slice(0, close);
+          if (!/\.size\s*\(\s*(?:2[89]|[34]\d|5[0-6])(?:\.\d+)?\.dp\s*\)/.test(around)) continue;
+          if (!/(?:\.copy\s*\(\s*(?:alpha\s*=\s*)?0?\.(?:0[5-9]|1\d?|20?)f?\s*\)|\b(?:primary|secondary|tertiary)Container\b)/.test(around)) continue;
+          if (!/\bRoundedCornerShape\s*\(/.test(around)) continue;
+          hits.push(m.index);
+        }
+        return hits;
+      }
       if (stack === "swift") {
         for (const m of matches(/\bImage\s*\(\s*systemName:/, code)) {
           const lineEnd = code.indexOf("\n", m.index) === -1 ? code.length : code.indexOf("\n", m.index);
