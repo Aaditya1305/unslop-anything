@@ -217,9 +217,9 @@ test("the text report lists files in order with the counts of each severity", ()
     assert.strictEqual(code, 2);
     const lines = out.split("\n");
     assert.strictEqual(lines[0], "3 findings in 2 of 2 files (2 noticeable, 1 minor)");
-    const order = lines.filter((l) => /^[AB]\.tsx$/.test(l));
+    const order = [...new Set(lines.filter((l) => /^[AB]\.tsx:\d+ /.test(l)).map((l) => l.split(":")[0]))];
     assert.deepStrictEqual(order, ["A.tsx", "B.tsx"]);
-    assert.match(out, /^ +1 +minor +transition-all +\S/m);
+    assert.match(out, /^A\.tsx:1 +minor +transition-all +\S/m);
     assert.match(out, /Fixes: npx unslop-anything detect --list-rules/);
   });
 });
@@ -955,7 +955,7 @@ test("the text report of a clean scan and the machine-readable outputs keep thei
     assert.ok(clean.out.includes("Static checks only."));
     const dirty = run([path.join(root, "B.ts"), "--platform", "universal"], { cwd: root });
     const rule = rules.find((r) => r.id === "oops-error");
-    assert.ok(dirty.out.split("\n").includes(`     1  ${rule.severity.padEnd(10)}  ${rule.id.padEnd(18)}  ${rule.message}`), dirty.out);
+    assert.ok(dirty.out.split("\n").includes(`B.ts:1  ${rule.severity.padEnd(10)}  ${rule.id.padEnd(18)}  ${rule.message}`), dirty.out);
     assert.ok(run([root, "--json", "--platform", "universal"]).out.startsWith('{\n  "version"'));
     assert.ok(run([root, "--sarif", "--platform", "universal"]).out.startsWith('{\n  "$schema"'));
     assert.ok(run(["--list-rules", "--json"]).out.startsWith("[\n  {\n    \"id\""));

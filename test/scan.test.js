@@ -281,7 +281,7 @@ test("output order is by code unit, not by locale", () => {
     const files = scan([root]).findings.map((f) => path.basename(f.file));
     assert.deepStrictEqual(files, ["Bar.html", "Zed.html", "aa.html"]);
     const text = capture(() => main([root]));
-    const order = [...text.stdout.matchAll(/^(?:.*[\\/])?(Bar|Zed|aa)\.html$/gm)].map((m) => m[1]);
+    const order = [...text.stdout.matchAll(/^(?:.*[\\/])?(Bar|Zed|aa)\.html:\d+ /gm)].map((m) => m[1]);
     assert.deepStrictEqual(order, ["Bar", "Zed", "aa"]);
   });
 });

@@ -4370,3 +4370,54 @@ test("the detector reads .mts, .cts, .cjs, .htm, .pcss and .postcss files (issue
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("text output starts each finding with path:line so terminals link it (issue #419)", () => {
+  const log = console.log;
+  let out = "";
+  console.log = (s) => (out += s + "\n");
+  try {
+    assert.strictEqual(main([path.join(fixtures, "slop")]), 2);
+  } finally {
+    console.log = log;
+  }
+  const lines = out.split("\n");
+  const file = path.relative(process.cwd(), path.join(fixtures, "slop", "HomeScreen.tsx"));
+  const rows = lines.filter((l) => l.startsWith(`${file}:`) && /^\d+ /.test(l.slice(file.length + 1)));
+  assert.ok(rows.length > 0, out);
+  // The row still carries severity, rule and message after the location.
+  assert.match(rows[0], /:\d+ +(critical|noticeable|minor) +[a-z-]+ +\S/);
+  // No bare file-name header lines are left: every non-empty line between the
+  // summary and the footer is a finding.
+  const body = lines.slice(1, lines.findIndex((l) => l.startsWith("Fixes: ")));
+  assert.ok(body.filter(Boolean).every((l) => /^.+:\d+ +(critical|noticeable|minor) /.test(l)), out);
+});
+
+test("text output keeps files whose names differ only in Unicode form apart (issue #419)", () => {
+  const os = require("os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unslop-419-"));
+  const nfc = "caf\u00e9.html"; // é as one code point
+  const nfd = "cafe\u0301.html"; // e + combining acute
+  const hit = '<div class="bg-gradient-to-r from-purple-500 to-pink-500">x</div>';
+  try {
+    fs.writeFileSync(path.join(dir, nfc), [hit, "", hit, ""].join("\n"));
+    fs.writeFileSync(path.join(dir, nfd), ["", hit, "", hit].join("\n"));
+    fs.mkdirSync(path.join(dir, ".unslop-anything"));
+    fs.writeFileSync(path.join(dir, ".unslop-anything", "config.json"), "{}");
+    const names = fs.readdirSync(dir);
+    if (!names.includes(nfc) || !names.includes(nfd)) return; // file system merged the two names
+    const log = console.log;
+    let out = "";
+    console.log = (s) => (out += s + "\n");
+    try {
+      main([dir]);
+    } finally {
+      console.log = log;
+    }
+    // Each file's rows form one block: the file name changes exactly once.
+    const files = out.split("\n").filter((l) => /:\d+ +(critical|noticeable|minor) /.test(l)).map((l) => path.basename(l.replace(/:\d+ .*$/, "")));
+    assert.strictEqual(files.length, 4, out);
+    assert.strictEqual(files.filter((f, i) => i > 0 && f !== files[i - 1]).length, 1, out);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
