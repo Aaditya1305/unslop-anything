@@ -336,7 +336,7 @@ const GOLDEN = {
   "web/Card.svelte": ["clickable-div:7", "img-no-alt:9", "transition-all:7"],
   "web/Hero.astro": ["clickable-div:8", "img-no-alt:10", "transition-all:8", "hover-scale:8"],
   "web/Ionic.html": ["nested-cards:17"],
-  "web/Landing.tsx": ["gradient-text:12", "unverified-claim:13", "img-no-alt:14", "clickable-div:18", "focus-removed:22", "placeholder-label:22", "tracked-caps-label:11", "decorative-pulse:15", "reduced-motion:15", "transition-all:18", "hover-scale:18", "icon-tile:19", "slop-gradient:12", "status-dot:15"],
+  "web/Landing.tsx": ["gradient-text:13", "unverified-claim:14", "img-no-alt:15", "clickable-div:19", "focus-removed:23", "placeholder-label:23", "tracked-caps-label:12", "decorative-pulse:16", "reduced-motion:16", "transition-all:19", "hover-scale:19", "icon-tile:20", "slop-gradient:13", "status-dot:16", "entrance-everywhere:26"],
   "web/Pricing.vue": ["clickable-div:4", "img-no-alt:7", "transition-all:4", "hover-scale:4"],
   "web/index.html": ["zoom-disabled:4"],
   "web/styles.css": ["focus-removed:8", "gradient-text:18", "gradient-text:19", "tracked-caps-label:2", "transition-all:9", "hover-scale:12", "reduced-motion:24", "slop-gradient:17", "decorative-pulse:23"],

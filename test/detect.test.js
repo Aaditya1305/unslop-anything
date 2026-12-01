@@ -1390,7 +1390,7 @@ test("web slop is caught", () => {
   for (const id of [
     "slop-gradient", "gradient-text", "tracked-caps-label", "unverified-claim", "img-no-alt", "decorative-pulse",
     "clickable-div", "transition-all", "hover-scale", "icon-tile", "focus-removed", "zoom-disabled", "reduced-motion",
-    "placeholder-label", "nested-cards",
+    "placeholder-label", "nested-cards", "entrance-everywhere",
   ]) assert.ok(found.has(id), `missing ${id}`);
 });
 
@@ -4717,6 +4717,184 @@ test("status-dot reads effective declarations within one CSS rule", () => {
   assert.strictEqual(dots('<span style="width:8px;height:8px;border-radius:50%"></span>', "a.html"), 1);
   assert.strictEqual(dots("<span style='color:red; width:6px; height:6px; border-radius:50%'></span>", "a.html"), 1);
   assert.strictEqual(dots(`<div style="color:red; width:8px;"></div>\n<span style='color:red; width:8px; height:8px;'></span>\n<span style='color:red; border-radius:50%;'></span>`, "a.html"), 0);
+});
+
+test("entrance-everywhere flags the same entrance on three or more blocks", () => {
+  const entrances = (src, file) => scanSource(src, file).filter((f) => f.rule === "entrance-everywhere").map((f) => f.line);
+  // The example from the issue: flagged once, on the first entrance.
+  const landing = [
+    'import { motion } from "framer-motion";',
+    "",
+    "export const Landing = () => (",
+    "  <>",
+    "    <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>a</motion.section>",
+    "    <motion.section initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}>b</motion.section>",
+    "    <motion.div initial={{ opacity: 0, y: 30 }} whileInView={{ opacity: 1, y: 0 }}>c</motion.div>",
+    "  </>",
+    ");",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(landing, "Landing.tsx"), [5]);
+
+  // m.* elements and an x offset count too.
+  const lazy = [
+    "<m.div initial={{ opacity: 0, x: -40 }} animate={{ opacity: 1, x: 0 }}>a</m.div>",
+    "<m.div initial={{ opacity: 0, x: -40 }} animate={{ opacity: 1, x: 0 }}>b</m.div>",
+    "<m.div initial={{ opacity: 0, x: -40 }} animate={{ opacity: 1, x: 0 }}>c</m.div>",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(lazy, "a.tsx"), [1]);
+
+  // AOS fade-up on three blocks.
+  const aos = [
+    '<section data-aos="fade-up">a</section>',
+    '<section data-aos="fade-up">b</section>',
+    '<section data-aos="fade-up">c</section>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(aos, "index.html"), [1]);
+
+  // tailwindcss-animate / tw-animate-css entrance classes.
+  const tw = [
+    '<section className="animate-in fade-in slide-in-from-bottom-4 duration-500">a</section>',
+    '<section className="animate-in fade-in slide-in-from-bottom-4 duration-500">b</section>',
+    '<section className="animate-in fade-in slide-in-from-bottom-4 duration-500">c</section>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(tw, "a.tsx"), [1]);
+
+  // Two entrances are a choice, not a habit.
+  assert.deepStrictEqual(entrances(landing.split("\n").slice(0, 6).join("\n"), "Landing.tsx"), []);
+  assert.deepStrictEqual(entrances(aos.split("\n").slice(0, 2).join("\n"), "index.html"), []);
+
+  // shadcn dialog parts animate on data-[state=open], when they really appear.
+  const dialog = [
+    '<DialogPrimitive.Overlay className="fixed inset-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />',
+    '<DialogPrimitive.Content className="data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-left-1/2" />',
+    '<SheetPrimitive.Content className="data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom" />',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(dialog, "dialog.tsx"), []);
+
+  // AnimatePresence children, initial={false}, and fades that do not start hidden stay quiet.
+  const quiet = [
+    "<AnimatePresence>",
+    "  {open && <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>menu</motion.div>}",
+    "  {toast && <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>toast</motion.div>}",
+    "</AnimatePresence>",
+    "<motion.div initial={false} animate={{ opacity: 1, y: 0 }}>a</motion.div>",
+    "<motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>b</motion.div>",
+    "<motion.div initial={{ opacity: 0.5, y: 20 }} animate={{ opacity: 1, y: 0 }}>d</motion.div>",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(quiet, "a.tsx"), []);
+
+  // Opacity-only fades written with a zero offset, with or without spaces.
+  const zero = [
+    "<motion.div initial={{ opacity: 0, y: 0 }} animate={{ opacity: 1 }}>a</motion.div>",
+    "<motion.div initial={{ opacity: 0, x: 0, y: 0 }} animate={{ opacity: 1 }}>b</motion.div>",
+    '<motion.div initial={{ opacity:0, y: "0px" }} animate={{ opacity: 1 }}>c</motion.div>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(zero, "a.tsx"), []);
+
+  // Apostrophes in text and other strings on the line do not hide the class string.
+  const prose = [
+    "<section title='a' className=\"animate-in fade-in slide-in-from-bottom-4\"><p>We're here</p></section>",
+    "<section className=\"animate-in fade-in slide-in-from-bottom-4\"><p>It's fast</p></section>",
+    "<p>Don't wait</p><section className=\"animate-in fade-in slide-in-from-bottom-4\">c</section>",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(prose, "a.tsx"), [1]);
+  // Classes split over separate strings are not one entrance.
+  const split = Array(3).fill('<section className={cn("animate-in", "fade-in", "slide-in-from-top")}>a</section>').join("\n");
+  assert.deepStrictEqual(entrances(split, "a.tsx"), []);
+
+  // Nested AnimatePresence: everything inside the outer scope stays quiet,
+  // and the exclusion covers AOS and Tailwind entrances too.
+  const nested = [
+    "<AnimatePresence>",
+    "  <AnimatePresence>{a && <motion.div initial={{ opacity: 0, y: 8 }} />}</AnimatePresence>",
+    "  <motion.div initial={{ opacity: 0, y: 8 }}>a</motion.div>",
+    "  <motion.div initial={{ opacity: 0, y: 8 }}>b</motion.div>",
+    "  <motion.div initial={{ opacity: 0, y: 8 }}>c</motion.div>",
+    '  <section data-aos="fade-up">d</section>',
+    '  <section className="animate-in fade-in slide-in-from-bottom-4">e</section>',
+    "</AnimatePresence>",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(nested, "a.tsx"), []);
+  assert.deepStrictEqual(entrances(`${nested}\n${aos}`, "a.tsx"), [9]);
+
+  // A quoted ">", spaces around "=", and nested fields in initial still count;
+  // a nested y does not stand in for the element's own offset.
+  const written = [
+    '<motion.div title="More > details" initial={{ opacity: 0, y: 20 }}>a</motion.div>',
+    "<motion.div initial = {{ opacity: 0, y: 20 }}>b</motion.div>",
+    "<motion.div initial={{ opacity: 0, y: 20, transition: { duration: 0.5 } }}>c</motion.div>",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(written, "a.tsx"), [1]);
+  const nestedOnly = Array(3).fill("<motion.div initial={{ opacity: 0, transition: { y: 20 } }}>a</motion.div>").join("\n");
+  assert.deepStrictEqual(entrances(nestedOnly, "a.tsx"), []);
+
+  // A class string spread over several lines is one string.
+  const multiline = Array(3).fill('<section\n  className="animate-in\n    fade-in\n    slide-in-from-bottom-4"\n>a</section>').join("\n");
+  assert.deepStrictEqual(entrances(multiline, "a.tsx"), [1]);
+
+  // One element counts once, however many ways it animates.
+  const once = [
+    '<section className="animate-in animate-in animate-in fade-in slide-in-from-bottom-4">a</section>',
+    '<motion.section data-aos="fade-up" className="animate-in fade-in slide-in-from-left" initial={{ opacity: 0, y: 20 }}>b</motion.section>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(once, "a.tsx"), []);
+});
+
+test("entrance-everywhere keys each hit to the tag it sits in, past a < in an attribute", () => {
+  const entrances = (src, file) => scanSource(src, file).filter((f) => f.rule === "entrance-everywhere").map((f) => f.line);
+  // A comparison inside an attribute expression is not a tag, so the Motion
+  // initial and the data-aos on one element still count once: two elements, quiet.
+  const compare = [
+    '<motion.section hidden={count <limit ? 1 : 0} initial={{ opacity: 0, y: 20 }} data-aos="fade-up">a</motion.section>',
+    '<motion.section initial={{ opacity: 0, y: 20 }} hidden={a <b} data-aos="fade-up">b</motion.section>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(compare, "a.tsx"), []);
+  // A third element reaches the threshold.
+  assert.deepStrictEqual(entrances(compare + '\n<section data-aos="fade-up">c</section>', "a.tsx"), [1]);
+});
+
+test("entrance-everywhere counts sections passed as JSX in a prop", () => {
+  const entrances = (src, file) => scanSource(src, file).filter((f) => f.rule === "entrance-everywhere").map((f) => f.line);
+  const panel = [
+    "<Panel content={<>",
+    "  <motion.section initial={{ opacity: 0, y: 20 }}>a</motion.section>",
+    "  <motion.section initial={{ opacity: 0, y: 20 }}>b</motion.section>",
+    "  <motion.section initial={{ opacity: 0, y: 20 }}>c</motion.section>",
+    "</>} />",
+  ].join("\n");
+  assert.deepStrictEqual(entrances(panel, "a.tsx"), [2]);
+  // Two sections in the prop are still two.
+  assert.deepStrictEqual(entrances(panel.split("\n").filter((_, i) => i !== 3).join("\n"), "a.tsx"), []);
+  // A comparison in the prop is not a tag: the element keeps both its hits.
+  const compare = [
+    '<motion.section hidden={a <b && <Icon />} initial={{ opacity: 0, y: 20 }} data-aos="fade-up">a</motion.section>',
+    '<motion.section hidden={count <limit ? 1 : 0} initial={{ opacity: 0, y: 20 }} data-aos="fade-up">b</motion.section>',
+  ].join("\n");
+  assert.deepStrictEqual(entrances(compare, "a.tsx"), []);
+});
+
+test("entrance-everywhere reads data-aos as a whole attribute name", () => {
+  const entrances = (src, file) => scanSource(src, file).filter((f) => f.rule === "entrance-everywhere").map((f) => f.line);
+  const custom = Array(3).fill('<section data-custom-data-aos="fade-up">a</section>').join("\n");
+  assert.deepStrictEqual(entrances(custom, "index.html"), []);
+  const real = Array(3).fill('<section class="x" data-aos="fade-up">a</section>').join("\n");
+  assert.deepStrictEqual(entrances(real, "index.html"), [1]);
+  // Unquoted HTML values count; a value that only starts with fade- does not.
+  const unquoted = Array(3).fill("<section data-aos=fade-up>a</section>").join("\n");
+  assert.deepStrictEqual(entrances(unquoted, "index.html"), [1]);
+  const selfClosing = Array(3).fill("<div data-aos=slide-left />").join("\n");
+  assert.deepStrictEqual(entrances(selfClosing, "index.html"), [1]);
+  const partial = Array(3).fill("<section data-aos=fade-up.x>a</section>").join("\n");
+  assert.deepStrictEqual(entrances(partial, "index.html"), []);
+  // The same text inside another attribute's value, or in page text, is not an attribute.
+  const titled = Array(3).fill(`<section title='data-aos="fade-up"'>a</section>`).join("\n");
+  assert.deepStrictEqual(entrances(titled, "index.html"), []);
+  const titledJsx = Array(3).fill(`<section title="data-aos=fade-up now">a</section>`).join("\n");
+  assert.deepStrictEqual(entrances(titledJsx, "a.tsx"), []);
+  const prose = Array(3).fill(`<p>Add data-aos="fade-up" to a section</p>`).join("\n");
+  assert.deepStrictEqual(entrances(prose, "index.html"), []);
+  const braced = Array(3).fill(`<section data-aos={"fade-up"}>a</section>`).join("\n");
+  assert.deepStrictEqual(entrances(braced, "a.tsx"), [1]);
 });
 
 test("icon-tile catches Jetpack Compose tinted rounded-square icons", () => {

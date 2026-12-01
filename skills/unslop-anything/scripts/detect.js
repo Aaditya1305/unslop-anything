@@ -2500,6 +2500,145 @@ const rules = [
     },
   },
   {
+    id: "entrance-everywhere",
+    family: "motion",
+    severity: "minor",
+    stacks: ["js", "web"],
+    message: "Every section fades and slides in on mount (first one in this file).",
+    fix: "Let content be there when the page loads. Keep an entrance for what really appears: a dialog, a toast, a menu, or one hero.",
+    find({ code }) {
+      // Reported once per file, like glass-everywhere: one entrance is a
+      // choice, the same one on three or more blocks is a habit. Hits are
+      // keyed by element, so one element counts once however it animates.
+      const hits = new Set();
+      // Children of <AnimatePresence> really appear and leave, so they do not
+      // count. Nested scopes are paired by depth so the outer one covers all.
+      const presence = [];
+      let depth = 0;
+      let open = -1;
+      for (const m of matches(/<(\/?)AnimatePresence\b/, code)) {
+        const end = tagEnd(code, m.index + m[0].length);
+        if (m[1]) {
+          if (depth > 0 && --depth === 0) presence.push([open, end === -1 ? code.length : end]);
+        } else if (end === -1 || !/\/\s*$/.test(code.slice(m.index, end))) {
+          if (depth++ === 0) open = m.index;
+        }
+      }
+      if (depth > 0) presence.push([open, code.length]);
+      const inPresence = (i) => presence.some(([a, b]) => i > a && i < b);
+      // The element a hit belongs to: the start of the tag it sits in, or the
+      // hit itself when it is not inside a tag (a class string in cn() or CSS).
+      // Tags are read front to back and each one is skipped whole, so a `<`
+      // inside an attribute expression (a <b ? ...) never starts a tag.
+      // JSX passed in an expression (content={<><motion.section ... /></>})
+      // is read the same way, inside that expression only. There a tag must
+      // follow an operator, a bracket or `return`, never a value, so a
+      // comparison stays a comparison.
+      const tags = [];
+      const collect = (lo, to, inExpression) => {
+        let from = lo;
+        const t = /<[A-Za-z][\w:.-]*(?=[\s/>])/g;
+        while (from < to) {
+          t.lastIndex = from;
+          const m = t.exec(code);
+          if (!m || m.index >= to) break;
+          if (inExpression && !/(?:^|[({[,?:=&|>!]|\breturn)\s*$/.test(code.slice(lo, m.index))) {
+            from = m.index + 1;
+            continue;
+          }
+          const expressions = [];
+          const end = tagEnd(code, m.index + m[0].length, (a, b) => expressions.push([a, b]));
+          if (inExpression && (end === -1 || end >= to)) {
+            from = m.index + 1;
+            continue;
+          }
+          tags.push([m.index, end === -1 ? code.length : end]);
+          for (const [a, b] of expressions) collect(a, b, true);
+          if (end === -1) break;
+          from = end + 1;
+        }
+      };
+      collect(0, code.length, false);
+      // The innermost tag wins, so a section passed in a prop is its own element.
+      const element = (i) => {
+        let start = -1;
+        for (const [a, b] of tags) if (i >= a && i <= b && a > start) start = a;
+        return start === -1 ? i : start;
+      };
+      const add = (i) => {
+        if (!inPresence(i)) hits.add(element(i));
+      };
+      // Framer Motion / Motion: <motion.div> or <m.div> whose initial={{ ... }}
+      // has top-level opacity: 0 and a non-zero x or y. initial={false} and
+      // variant names do not match.
+      const zero = (v) => /^["'`]?-?(?:0+(?:\.0*)?|\.0+)(?:px|%|r?em|vh|vw)?["'`]?$/.test(v);
+      const offset = (v) => v !== undefined && v !== "" && !zero(v);
+      for (const m of matches(/<(?:motion|m)\.\w+\b/, code)) {
+        const expressions = [];
+        tagEnd(code, m.index + m[0].length, (a, b) => expressions.push([a, b]));
+        const initial = expressions.find(([a]) => /(?:^|\s)initial\s*=\s*$/.test(code.slice(m.index, a - 1)));
+        if (!initial || expressions.some(([a]) => /(?:^|\s)exit\s*=\s*$/.test(code.slice(m.index, a - 1)))) continue;
+        const object = code.slice(initial[0], initial[1]).trim();
+        if (!object.startsWith("{") || !object.endsWith("}")) continue;
+        // Split on top-level commas only, so a nested transition: { y: 0 }
+        // neither hides the entrance nor supplies its values.
+        const props = {};
+        const pairs = [];
+        let level = 0;
+        let quote = null;
+        let from = 1;
+        for (let i = 1; i < object.length - 1; i++) {
+          const c = object[i];
+          if (quote) {
+            if (c === "\\") i++;
+            else if (c === quote) quote = null;
+          } else if (c === '"' || c === "'" || c === "`") quote = c;
+          else if ("{[(".includes(c)) level++;
+          else if ("}])".includes(c)) level--;
+          else if (c === "," && level === 0) {
+            pairs.push(object.slice(from, i));
+            from = i + 1;
+          }
+        }
+        pairs.push(object.slice(from, object.length - 1));
+        for (const pair of pairs) {
+          const colon = pair.indexOf(":");
+          if (colon > 0) props[pair.slice(0, colon).trim().replace(/^["'`]|["'`]$/g, "")] = pair.slice(colon + 1).trim();
+        }
+        if (props.opacity !== undefined && zero(props.opacity) && (offset(props.x) || offset(props.y))) add(m.index);
+      }
+      // AOS: data-aos="fade-*" or data-aos="slide-*", quoted, in braces, or
+      // unquoted as HTML allows (data-aos=fade-up). Only a real attribute of
+      // its tag counts, not the same text inside another value like title.
+      const aos = /(?<![\w-])data-aos\s*=\s*(?:\{\s*(["'`])(?:fade|slide)-[\w-]*\1|(["'`])(?:fade|slide)-[\w-]*\2|(?:fade|slide)-[\w-]*(?=[\s/>]))/;
+      for (const m of matches(aos, code)) {
+        const start = element(m.index);
+        if (start !== m.index && isOwnTagAttribute(code, start + 1, m.index)) add(m.index);
+      }
+      // tailwindcss-animate / tw-animate-css: animate-in with fade-in and
+      // slide-in-from-* in one class string. Only unprefixed classes count,
+      // so data-[state=open]:animate-in on dialog and menu parts stays quiet.
+      // The class string runs between the nearest quote before animate-in and
+      // the same quote after it, across lines, as long as it holds only
+      // classes. Otherwise (an apostrophe in JSX text, @apply in CSS) it is
+      // the run of text between any quote marks or line ends around it.
+      for (const m of matches(/(?<![^\s"'`])animate-in(?![^\s"'`])/, code)) {
+        const q = Math.max(...["\"", "'", "`"].map((c) => code.lastIndexOf(c, m.index)));
+        const close = q === -1 ? -1 : code.indexOf(code[q], m.index);
+        let start = q;
+        let str = close === -1 ? null : code.slice(q + 1, close);
+        if (str === null || /[<>{};]/.test(str)) {
+          start = Math.max(...["\"", "'", "`", "\n"].map((c) => code.lastIndexOf(c, m.index)));
+          const ends = ["\"", "'", "`", "\n"].map((c) => code.indexOf(c, m.index)).filter((i) => i >= 0);
+          str = code.slice(start + 1, ends.length ? Math.min(...ends) : code.length);
+        }
+        const cls = (name) => new RegExp(`(?<![^\\s])${name}(?![^\\s])`).test(str);
+        if (cls("fade-in(?:-\\d+)?") && cls("slide-in-from-(?:top|bottom|left|right|start|end)(?:-[\\w.]+|-\\[[^\\]\\s]+\\])?")) add(start + 1);
+      }
+      return hits.size >= 3 ? [Math.min(...hits)] : [];
+    },
+  },
+  {
     id: "unverified-claim",
     family: "truthfulness",
     severity: "noticeable",
