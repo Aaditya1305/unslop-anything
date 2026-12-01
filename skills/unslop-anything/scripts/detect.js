@@ -3738,7 +3738,7 @@ function toSarif(result) {
   }, null, 2);
 }
 
-const USAGE = `Usage: unslop-anything detect [paths...] [--json | --sarif [file.sarif]] [--platform mobile|web|universal] [--fail-on critical|noticeable|minor] [--ignore rule,rule] [--include-tests] [--list-rules] [--version]
+const USAGE = `Usage: unslop-anything detect [paths...] [--json | --sarif [file.sarif]] [--platform mobile|web|universal] [--fail-on critical|noticeable|minor] [--ignore rule,rule] [--include-tests] [--list-rules] [-v | --version]
 
 Scans mobile and web source for generated-looking UI, website-in-a-phone patterns,
 and accessibility and motion defaults. The platform comes from the nearest
@@ -3754,7 +3754,8 @@ function main(argv) {
     console.log(USAGE);
     return 0;
   }
-  if (args.includes("--version")) {
+  // -v is the short form of --version, as in the installer (issue #478), unless it is the value of an option.
+  if (args.some((arg, i) => (arg === "--version" || arg === "-v") && !["--platform", "--fail-on", "--ignore"].includes(args[i - 1]))) {
     console.log(PACKAGE_VERSION);
     return 0;
   }
