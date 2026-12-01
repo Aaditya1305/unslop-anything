@@ -3008,6 +3008,109 @@ test("sparkle-icon ignores prose apostrophes but still scans later literals", ()
   for (const src of [doubleQuote, singleQuote]) {
     assert.deepStrictEqual(scanSource(src, "a.tsx").map((f) => f.rule), ["sparkle-icon"]);
   }
+
+  // Non-ASCII letters (NFC accented text, French elisions, NFD combining marks,
+  // and Turkish letters) around a single prose apostrophe must neither swallow
+  // later string literals nor keep trailing comments on the same line from being blanked.
+  for (const prose of ["café's menu", "d'été", "cafe\u0301's", "Çağrı'nın"]) {
+    const unicodeLiteral = [
+      "export const Screen = () => (",
+      "  <>",
+      `    <p>${prose}</p>`,
+      '    <Image systemName="wand.and.stars" />',
+      "  </>",
+      ");",
+    ].join("\n");
+    assert.deepStrictEqual(
+      scanSource(unicodeLiteral, "Screen.tsx").map((f) => [f.line, f.rule]),
+      [[4, "sparkle-icon"]],
+      prose,
+    );
+  }
+
+  const unicodeComment = "const view = <p>d'été</p>; // <Sparkles />\n";
+  assert.deepStrictEqual(scanSource(unicodeComment, "Hero.tsx"), []);
+
+  // Prose that ends in a keyword stays prose: contractions (also when another
+  // contraction, a single-quoted phrase, or a single-quoted JSX attribute
+  // follows on the same line), and apostrophes with no closing quote on the
+  // same line.
+  for (const prose of [
+    "someone else's café",
+    "someone else's café isn't open",
+    "someone else's 'café'",
+    "else's 'café'",
+    "the default's fine",
+    "the default's 'fine'",
+    "the do's and don'ts",
+    "the do's and 'rules'",
+    "know the in's and 'outs'",
+    "case'in sonucu",
+    "return'ün değeri",
+  ]) {
+    const keywordProse = [
+      "export const Screen = () => (",
+      "  <>",
+      `    <p>${prose}</p>`,
+      '    <Image systemName="wand.and.stars" />',
+      "  </>",
+      ");",
+    ].join("\n");
+    assert.deepStrictEqual(
+      scanSource(keywordProse, "Screen.tsx").map((f) => [f.line, f.rule]),
+      [[4, "sparkle-icon"]],
+      prose,
+    );
+    const keywordProseComment = `const view = <p>${prose}</p>; // <Sparkles />\n`;
+    assert.deepStrictEqual(scanSource(keywordProseComment, "Screen.tsx"), [], prose);
+  }
+
+  // A single-quoted JSX attribute on the same line as a keyword-ending
+  // possessive must still be scanned as an attribute literal, and any trailing
+  // comment on that line must still be blanked.
+  const proseBeforeSingleQuotedIconAttr = [
+    "const view = <p>someone else's café <Image systemName='wand.and.stars' /></p>; // <Sparkles />",
+    'const icon = <Image systemName="wand.and.stars" />;',
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(proseBeforeSingleQuotedIconAttr, "Screen.tsx").map((f) => [f.line, f.rule]),
+    [[1, "sparkle-icon"], [2, "sparkle-icon"]],
+  );
+  const proseBeforeSingleQuotedPlainAttr = [
+    "const view = <p>someone else's café <Image accessibilityLabel='photo' /></p>; // <Sparkles />",
+    'const icon = <Image systemName="wand.and.stars" />;',
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(proseBeforeSingleQuotedPlainAttr, "Screen.tsx").map((f) => [f.line, f.rule]),
+    [[2, "sparkle-icon"]],
+  );
+  const indentedProseBeforeSingleQuotedAttr = [
+    "export const Screen = () => (",
+    "  <p>",
+    "    else's 'café' <Image accessibilityLabel='photo' />",
+    "  </p>",
+    "); // <Sparkles />",
+    'const icon = <Image systemName="wand.and.stars" />;',
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(indentedProseBeforeSingleQuotedAttr, "Screen.tsx").map((f) => [f.line, f.rule]),
+    [[6, "sparkle-icon"]],
+  );
+
+  // Dart raw strings such as r'é' start with `r` before `'`, which must still
+  // open a string literal rather than being skipped as a prose apostrophe.
+  const dartRaw = "final label = r'é';\nfinal icon = \"wand.and.stars\"; // Sparkles\n";
+  assert.deepStrictEqual(
+    scanSource(dartRaw, "screen.dart").map((f) => [f.line, f.rule]),
+    [[2, "sparkle-icon"]],
+  );
+  const dartRawComment = "final label = r'é'; // Sparkles\n";
+  assert.deepStrictEqual(scanSource(dartRawComment, "screen.dart"), []);
+  const dartRawBackslash = "final sep = r'\\';\nfinal icon = \"wand.and.stars\"; // Sparkles\n";
+  assert.deepStrictEqual(
+    scanSource(dartRawBackslash, "screen.dart").map((f) => [f.line, f.rule]),
+    [[2, "sparkle-icon"]],
+  );
 });
 
 test("sparkle-icon scans nested Swift interpolation and raw strings", () => {

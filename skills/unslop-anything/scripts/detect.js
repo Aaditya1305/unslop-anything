@@ -396,7 +396,7 @@ function blankComments(text, stack) {
     }
     if (c === '"' || c === "`" || (c === "'" && stack !== "swift")) {
       // An apostrophe between letters is prose (JSX text such as Don't), not a string.
-      if (c === "'" && /[A-Za-z]/.test(text[i - 1] || "") && /[A-Za-z]/.test(next || "")) { i++; continue; }
+      if (proseApostrophe(text, i)) { i++; continue; }
       quote = c;
     }
     i++;
@@ -559,7 +559,7 @@ function lineAt(starts, index) {
 }
 
 function proseApostrophe(text, i) {
-  return text[i] === "'" && /[A-Za-z]/.test(text[i - 1] || "") && /[A-Za-z]/.test(text[i + 1] || "");
+  return text[i] === "'" && /[\p{L}\p{M}]$/u.test(text.slice(Math.max(0, i - 2), i)) && /^\p{L}/u.test(text.slice(i + 1, i + 3));
 }
 
 // Index of the ">" that closes the tag, skipping any "{...}" attribute expression so an arrow
