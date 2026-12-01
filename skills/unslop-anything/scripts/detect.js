@@ -31,6 +31,12 @@ const STACK_BY_EXT = {
   ".svelte": "web",
   ".astro": "web",
   ".html": "web",
+  ".twig": "web",
+  ".njk": "web",
+  ".liquid": "web",
+  ".hbs": "web",
+  ".handlebars": "web",
+  ".ejs": "web",
   ".htm": "web", // issue #416
   ".xml": "xml",
   ".css": "css",
@@ -39,6 +45,21 @@ const STACK_BY_EXT = {
   ".pcss": "css", // issue #416: PostCSS, plain CSS syntax
   ".postcss": "css",
 };
+
+// Server-rendered templates whose last extension is not markup on its own:
+// a bare .php or .erb file may hold no HTML at all.
+const STACK_BY_SUFFIX = {
+  ".blade.php": "web",
+  ".html.erb": "web",
+};
+
+function stackForFile(file) {
+  const name = path.basename(file).toLowerCase();
+  for (const [suffix, stack] of Object.entries(STACK_BY_SUFFIX)) {
+    if (name.endsWith(suffix) && name.length > suffix.length) return stack;
+  }
+  return STACK_BY_EXT[path.extname(name)];
+}
 
 const SKIP_DIRS = new Set([
   "node_modules", ".git", "Pods", "build", "dist", ".expo", ".dart_tool",
@@ -2592,7 +2613,7 @@ function walk(target, opts, out = [], unreadableDirs = []) {
     throw new Error(`Cannot read ${target}`);
   }
   if (stat.isFile()) {
-    if (STACK_BY_EXT[path.extname(target).toLowerCase()]) out.push(target);
+    if (stackForFile(target)) out.push(target);
     return out;
   }
   let entries;
@@ -2609,11 +2630,9 @@ function walk(target, opts, out = [], unreadableDirs = []) {
       if (!opts.includeTests && TEST_DIR.test(entry.name)) continue;
       walk(full, opts, out, unreadableDirs);
     } else if (entry.isFile()) {
-      if (!STACK_BY_EXT[path.extname(entry.name).toLowerCase()]) continue;
-      if (!opts.includeTests && TEST_FILE.test(entry.name)) continue;
-      if (/\.(?:min|d)\.[cm]?[jt]s$/.test(entry.name)) continue; // .d.mts, .min.cjs, ... too (issue #416)
+      if (!stackForFile(entry.name)) continue;
       if (!opts.includeTests && (TEST_FILE.test(entry.name) || TEST_FILE_NATIVE.test(entry.name))) continue;
-      if (/\.(?:min|d)\.(?:js|ts)$/.test(entry.name)) continue;
+      if (/\.(?:min|d)\.[cm]?[jt]s$/.test(entry.name)) continue; // .d.mts, .min.cjs, ... too (issue #416)
       out.push(full);
     }
   }
@@ -2704,7 +2723,7 @@ function clipSnippet(text) {
 }
 
 function scanSource(text, file, options = {}) {
-  const stack = options.stack || STACK_BY_EXT[path.extname(file).toLowerCase()];
+  const stack = options.stack || stackForFile(file);
   if (!stack) return [];
   if (stack === "xml" && !/<(?:LinearLayout|ConstraintLayout|TextView|FrameLayout|RelativeLayout|manifest|application|shape|gradient|resources|androidx\.|android\.support\.)/.test(text)) return [];
   const code = blankComments(text, stack);
@@ -2803,7 +2822,7 @@ function scan(targets, opts = {}) {
   const message = filesScanned === 0
     ? skipped.length
       ? `No source files under ${where} could be scanned: ${skippedText(skipped)}. The scan checked nothing.`
-      : `No supported source files under ${where} (${Object.keys(STACK_BY_EXT).join(", ")}). The scan checked nothing.`
+      : `No supported source files under ${where} (${[...Object.keys(STACK_BY_EXT), ...Object.keys(STACK_BY_SUFFIX)].join(", ")}). The scan checked nothing.`
     : undefined;
   return { version: VERSION, filesScanned, unreadable, skipped, findings, ...(message ? { message } : {}) };
 }
