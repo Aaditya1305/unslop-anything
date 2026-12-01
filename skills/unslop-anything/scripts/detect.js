@@ -2618,16 +2618,80 @@ function walk(target, opts, out = [], unreadableDirs = []) {
   return out;
 }
 
+const IGNORE_DIRECTIVE_RE = /(?:unslop-anything|unslopovich)-ignore(?:\s+([A-Za-z](?:[\w-]*\w)?(?:(?:\s*,\s*|\s+)[A-Za-z](?:[\w-]*\w)?)*))?/;
+const OWN_COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\{\s*\/\*|\*|<!--|#)/;
+const OPENING_TAG_LINE_RE = /^\s*<([A-Za-z][\w:.-]*)(?=[\s/<>]|$)/;
+
+function lineMatchesIgnoreDirective(lineText, ruleId) {
+  if (!lineText) return false;
+  const m = IGNORE_DIRECTIVE_RE.exec(lineText);
+  if (!m) return false;
+  return m[1] ? m[1].split(/\s*,\s*|\s+/).includes(ruleId) : /^\s*(?:$|-->|\*\/|--?(?=\s|$)|:)/.test(lineText.slice(m.index + m[0].length));
+}
+
+function skipTypeArguments(text, at) {
+  if (text[at] !== "<") return at;
+  let depth = 0;
+  let quote = null;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+    } else if (c === "'" || c === '"' || c === "`") {
+      quote = c;
+    } else if (c === "=" && text[i + 1] === ">") {
+      i++;
+    } else if (c === "<") {
+      depth++;
+    } else if (c === ">") {
+      if (--depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+// Record [start, end) offsets of opening tags whose immediately preceding
+// line is a comment-only ignore directive, using `skipTypeArguments` and
+// `tagEnd` so generic TSX components and arrow functions (`=>`) work and child
+// text matches anchored at the closing `>` remain reportable.
+function collectIgnoredTagRanges(code, lines, starts) {
+  const ranges = [];
+  for (let i = 1; i < lines.length; i++) {
+    const commentLine = lines[i - 1];
+    if (!OWN_COMMENT_LINE_RE.test(commentLine) || !IGNORE_DIRECTIVE_RE.test(commentLine)) continue;
+    const codeLine = code.slice(starts[i], starts[i] + lines[i].length);
+    const tagMatch = OPENING_TAG_LINE_RE.exec(codeLine);
+    if (!tagMatch) continue;
+    const openIdx = starts[i] + tagMatch[0].indexOf("<");
+    const afterName = starts[i] + tagMatch[0].length;
+    const afterTypeArgs = skipTypeArguments(code, afterName);
+    if (afterTypeArgs === -1 || (afterTypeArgs > afterName && !/^[\s/>]/.test(code.slice(afterTypeArgs)))) {
+      continue;
+    }
+    const expressions = [];
+    const closeIdx = tagEnd(code, afterTypeArgs, (open, close) => expressions.push([open, close]));
+    if (closeIdx !== -1 && !hasUnexpectedOpenAngle(code, afterTypeArgs, closeIdx, expressions)) {
+      ranges.push({ start: openIdx, end: closeIdx, commentLine });
+    }
+  }
+  return ranges;
+}
+
 // A trailing comment silences its own line; a comment on a line of its own
-// silences the next line.
-function ignoredByComment(lines, line, ruleId) {
+// silences the next line, or an opening tag starting on the next line.
+function ignoredByComment(lines, line, ruleId, index = -1, tagRanges = null) {
+  if (lineMatchesIgnoreDirective(lines[line - 1], ruleId)) return true;
   const previous = lines[line - 2];
-  const own = previous && /^\s*(?:\/\/|\/\*|\{\s*\/\*|\*|<!--|#)/.test(previous) ? previous : null;
-  for (const l of [lines[line - 1], own]) {
-    if (!l) continue;
-    const m = /(?:unslop-anything|unslopovich)-ignore(?:\s+([A-Za-z](?:[\w-]*\w)?(?:(?:\s*,\s*|\s+)[A-Za-z](?:[\w-]*\w)?)*))?/.exec(l);
-    if (!m) continue;
-    if (m[1] ? m[1].split(/\s*,\s*|\s+/).includes(ruleId) : /^\s*(?:$|-->|\*\/|--?(?=\s|$)|:)/.test(l.slice(m.index + m[0].length))) return true;
+  if (OWN_COMMENT_LINE_RE.test(previous || "") && lineMatchesIgnoreDirective(previous, ruleId)) {
+    return true;
+  }
+  if (index >= 0 && tagRanges) {
+    for (const range of tagRanges) {
+      if (index >= range.start && index < range.end && lineMatchesIgnoreDirective(range.commentLine, ruleId)) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -2646,6 +2710,13 @@ function scanSource(text, file, options = {}) {
   const lines = text.split("\n");
   const ignoreRules = new Set(options.ignoreRules || []);
   const kind = options.kind || "unknown";
+  let tagRanges;
+  const getTagRanges = () => {
+    if (tagRanges === undefined) {
+      tagRanges = IGNORE_DIRECTIVE_RE.test(text) ? collectIgnoredTagRanges(code, lines, starts) : null;
+    }
+    return tagRanges;
+  };
   const findings = [];
   for (const rule of rules) {
     if (ignoreRules.has(rule.id)) continue;
@@ -2654,7 +2725,7 @@ function scanSource(text, file, options = {}) {
     const seen = new Set();
     for (const index of rule.find({ code, stack, file })) {
       const line = lineAt(starts, index);
-      if (seen.has(line) || ignoredByComment(lines, line, rule.id)) continue;
+      if (seen.has(line) || ignoredByComment(lines, line, rule.id, index, getTagRanges())) continue;
       seen.add(line);
       findings.push({
         rule: rule.id,

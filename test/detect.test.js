@@ -179,6 +179,93 @@ test("a JSX ignore comment on its own line silences the next line", () => {
   assert.deepStrictEqual(scanSource(spaced, "a.tsx"), []);
 });
 
+test("an ignore comment above a multi-line opening tag silences all lines in that opening tag only", () => {
+  const jsxRepro = [
+    "export const Hero = () => (",
+    "  <section>",
+    "    {/* unslop-anything-ignore slop-gradient */}",
+    "    <div",
+    '      onClick={() => handle("a > b")}',
+    '      className="bg-gradient-to-r from-purple-500 to-pink-500"',
+    "    >",
+    "      Brand hero",
+    "    </div>",
+    "  </section>",
+    ");",
+  ].join("\n");
+  assert.deepStrictEqual(scanSource(jsxRepro, "Hero.tsx").filter((f) => f.rule === "slop-gradient"), []);
+
+  const parentSectionComment = [
+    "export const Hero = () => (",
+    "  <>",
+    "    {/* unslop-anything-ignore slop-gradient */}",
+    "    <section>",
+    "      <div",
+    '        className="bg-gradient-to-r from-purple-500 to-pink-500"',
+    "      >",
+    "        Brand hero",
+    "      </div>",
+    "    </section>",
+    "  </>",
+    ");",
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(parentSectionComment, "Hero.tsx").filter((f) => f.rule === "slop-gradient").map((f) => f.line),
+    [6],
+  );
+
+  const vueHtmlRepro = [
+    "<template>",
+    "  <!-- unslop-anything-ignore slop-gradient -->",
+    "  <div",
+    '    class="bg-gradient-to-r from-purple-500 to-pink-500"',
+    "  >",
+    "    Brand hero",
+    "  </div>",
+    "</template>",
+  ].join("\n");
+  assert.deepStrictEqual(scanSource(vueHtmlRepro, "Hero.vue").filter((f) => f.rule === "slop-gradient"), []);
+
+  const wrongRuleRepro = [
+    "{/* unslop-anything-ignore img-no-alt */}",
+    "<div",
+    '  className="bg-gradient-to-r from-purple-500 to-pink-500"',
+    ">Hero</div>",
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(wrongRuleRepro, "Hero.tsx").filter((f) => f.rule === "slop-gradient").map((f) => f.line),
+    [3],
+  );
+
+  const genericTsxRepro = [
+    "{/* unslop-anything-ignore slop-gradient */}",
+    "<Panel<Props, (x: string) => boolean>",
+    '  className="bg-gradient-to-r from-purple-500 to-pink-500"',
+    "/>",
+  ].join("\n");
+  assert.deepStrictEqual(scanSource(genericTsxRepro, "Hero.tsx").filter((f) => f.rule === "slop-gradient"), []);
+
+  const childTerminatorRepro = [
+    "{/* unslop-anything-ignore vague-button */}",
+    "<button",
+    '  type="button"',
+    ">Submit</button>",
+  ].join("\n");
+  assert.deepStrictEqual(
+    scanSource(childTerminatorRepro, "Hero.tsx").filter((f) => f.rule === "vague-button").map((f) => f.line),
+    [4],
+  );
+
+  const labelAttrRepro = [
+    "{/* unslop-anything-ignore vague-button */}",
+    "<ActionButton",
+    '  type="button"',
+    '  label="Submit"',
+    "/>",
+  ].join("\n");
+  assert.deepStrictEqual(scanSource(labelAttrRepro, "Hero.tsx").filter((f) => f.rule === "vague-button"), []);
+});
+
 test("oops-error ignores log calls and thrown errors", () => {
   // Issue #70: none of these strings reach the user.
   assert.deepStrictEqual(scanSource('console.error("Something went wrong", err);\nthrow new Error("Oops");\n', "a.ts"), []);
