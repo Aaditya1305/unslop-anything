@@ -1426,15 +1426,17 @@ const rules = [
     stacks: null,
     message: "The project template's default color is still the theme.",
     fix: "Pick the brand's own accent and define semantic roles (background, surface, text, accent, destructive). Ask first if that purple has become the brand.",
-    find({ code, stack }) {
+    find({ code, stack, file }) {
       const re = stack === "xml"
         ? /#(?:[fF]{2})?(?:6200[eE][eE]|3700[bB]3|[bB][bB]86[fF][cC])\b/
-        : /seedColor:\s*Colors\.deepPurple|0x[fF]{2}(?:6650[aA]4|[dD]0[bB][cC][fF][fF]|6200[eE][eE]|3700[bB]3|[bB][bB]86[fF][cC])\b|#(?:6200[eE][eE]|3700[bB]3|[bB][bB]86[fF][cC]|0[aA]7[eE][aA]4|646[cC][fF]{2}|535[bB][fF]2)\b|<HelloWave\b|<ParallaxScrollView\b/;
-      // #646cff / #535bf2 are create-vite's starter link and hover colors.
+        : /seedColor:\s*Colors\.deepPurple|0x[fF]{2}(?:6650[aA]4|[dD]0[bB][cC][fF][fF]|6200[eE][eE]|3700[bB]3|[bB][bB]86[fF][cC])\b|#(?:6200[eE][eE]|3700[bB]3|[bB][bB]86[fF][cC]|0[aA]7[eE][aA]4|646[cC][fF]{2}|535[bB][fF]2)\b|<HelloWave\b|<ParallaxScrollView\b|Get started by editing|To get started, edit the|src\s*=\s*["']\/(?:next|vercel)\.svg["']|App-logo-spin|Edit\s*<code>\s*src\/App\.js\s*<\/code>\s*and save to reload/;
+      // #646cff / #535bf2 are create-vite's starter link and hover colors,
+      // #61dafb is Create React App's (App.css), fine in a React logo file.
       // One finding per file, like drawer-nav: the default tint and the
       // starter-screen components are the same leftover.
-      const first = matches(re, code).next();
-      return first.done ? [] : [first.value.index];
+      const cra = stack === "css" && !/icon|logo|brand/i.test(path.basename(file || "")) ? /#61[dD][aA][fF][bB]\b/ : null;
+      const hits = [matches(re, code).next(), cra && matches(cra, code).next()].filter((h) => h && !h.done).map((h) => h.value.index);
+      return hits.length ? [Math.min(...hits)] : [];
     },
   },
   {
