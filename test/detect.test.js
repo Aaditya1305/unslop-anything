@@ -5158,3 +5158,22 @@ test("text output keeps files whose names differ only in Unicode form apart (iss
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ignorePaths reads *, ? and ** inside whole path segments (issue #418)", () => {
+  const os = require("os");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unslop-418-")));
+  const slop = 'const a = "Oops";\n';
+  const files = ["src/legacy/Old.ts", "src/legacy/deep/Deeper.ts", "src/Hero.generated.ts", "src/v1/A.ts", "src/v10/B.ts", "src/ui/Button.ts", "src/guide/G.ts", "Keep.ts"];
+  try {
+    for (const rel of files) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), slop);
+    }
+    fs.mkdirSync(path.join(root, ".unslop-anything"));
+    fs.writeFileSync(path.join(root, ".unslop-anything", "config.json"), JSON.stringify({ ignorePaths: ["src/legacy/**", "*.generated.ts", "src/v?/**", "ui"] }));
+    const found = scan([root]).findings.map((f) => path.basename(f.file)).sort();
+    assert.deepStrictEqual(found, ["B.ts", "G.ts", "Keep.ts"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

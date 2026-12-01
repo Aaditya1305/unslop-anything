@@ -3147,7 +3147,20 @@ function relativeWithin(dir, file) {
 function compileIgnorePath(entry, base) {
   const segments = entry.replace(/\\/g, "/").split("/").filter((s) => s && s !== ".");
   if (path.isAbsolute(entry) || segments.includes("..")) return { anchor: path.resolve(base, entry) };
-  return segments.length ? { segments } : null;
+  if (!segments.length) return null;
+  return { segments: segments.map((s) => (s === "**" ? s : /[*?]/.test(s) ? new RegExp(`^${s.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`) : s)) };
+}
+
+function segmentsMatch(pattern, segments, p, s) {
+  if (p === pattern.length) return true;
+  if (pattern[p] === "**") {
+    for (let k = s; k <= segments.length; k++) if (segmentsMatch(pattern, segments, p + 1, k)) return true;
+    return false;
+  }
+  if (s === segments.length) return false;
+  const want = pattern[p];
+  const ok = typeof want === "string" ? segments[s] === want : want.test(segments[s]);
+  return ok && segmentsMatch(pattern, segments, p + 1, s + 1);
 }
 
 function ignoredPath(file, config) {
@@ -3155,8 +3168,8 @@ function ignoredPath(file, config) {
   const segments = (rel === null ? file : rel).split(/[\\/]/).filter(Boolean);
   return config.ignorePaths.some((p) => {
     if (p.anchor) return relativeWithin(p.anchor, file) !== null;
-    for (let i = 0; i + p.segments.length <= segments.length; i++) {
-      if (p.segments.every((s, j) => segments[i + j] === s)) return true;
+    for (let i = 0; i < segments.length; i++) {
+      if (segmentsMatch(p.segments, segments, 0, i)) return true;
     }
     return false;
   });
