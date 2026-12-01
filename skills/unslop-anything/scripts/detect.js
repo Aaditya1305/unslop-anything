@@ -21,14 +21,20 @@ const STACK_BY_EXT = {
   ".ts": "js",
   ".js": "js",
   ".mjs": "js",
+  ".mts": "js", // issue #416
+  ".cts": "js",
+  ".cjs": "js",
   ".vue": "web",
   ".svelte": "web",
   ".astro": "web",
   ".html": "web",
+  ".htm": "web", // issue #416
   ".xml": "xml",
   ".css": "css",
   ".scss": "css",
   ".less": "css",
+  ".pcss": "css", // issue #416: PostCSS, plain CSS syntax
+  ".postcss": "css",
 };
 
 const SKIP_DIRS = new Set([
@@ -2592,6 +2598,8 @@ function walk(target, opts, out = [], unreadableDirs = []) {
       walk(full, opts, out, unreadableDirs);
     } else if (entry.isFile()) {
       if (!STACK_BY_EXT[path.extname(entry.name).toLowerCase()]) continue;
+      if (!opts.includeTests && TEST_FILE.test(entry.name)) continue;
+      if (/\.(?:min|d)\.[cm]?[jt]s$/.test(entry.name)) continue; // .d.mts, .min.cjs, ... too (issue #416)
       if (!opts.includeTests && (TEST_FILE.test(entry.name) || TEST_FILE_NATIVE.test(entry.name))) continue;
       if (/\.(?:min|d)\.(?:js|ts)$/.test(entry.name)) continue;
       out.push(full);
