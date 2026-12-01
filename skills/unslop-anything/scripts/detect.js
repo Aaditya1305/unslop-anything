@@ -1149,32 +1149,15 @@ function isTextBrush(code, index) {
   return false;
 }
 
-// True when the match at `index` sits inside a log call (console.*,
-// logger.*, Log.*, print, debugPrint, NSLog) or a `throw new ...(...)`
-// that is still open there: on the same line, or opened on a line above
-// (`logger.error(\n  'Oops'\n)`). Log calls and thrown errors never
-// reach the user, so their messages stay quiet — but a call that already
-// closed does not hide visible copy after it:
-// `console.error(err); return <p>Oops!</p>;` still flags. Parens inside
-// string literals do not close the call, so a message such as
-// `console.error("a)b", "Oops")` stays quiet.
+// Match messages inside log calls or error constructors still open at `index`.
+// Issue #473: a returned or rejected Error can carry an internal message too.
+// A closed call leaves any following UI copy visible to the rule.
 function insideLogCall(code, index) {
   const lineStart = code.lastIndexOf("\n", index) + 1;
-  const before = code.slice(lineStart, index);
-  const calls = /\b(?:console|logger|log|Log)\.\w+\s*\(|\b(?:print|debugPrint|NSLog)\s*\(|throw\s+new\s+\w+\s*\(/g;
-  let m;
-  while ((m = calls.exec(before))) {
-    const open = m.index + m[0].lastIndexOf("(");
-    if (callStillOpen(before, open)) return true;
-  }
-  return logCallOpenAbove(code, lineStart, index);
-}
-
-function logCallOpenAbove(code, lineStart, index) {
   let start = lineStart;
   for (let lines = 0; lines < 20 && start > 0; lines++) start = code.lastIndexOf("\n", start - 2) + 1;
-  start = Math.max(start, index - 4000);
-  const calls = /(?:\b(?:console|logger|log|Log)\.\w+|\b(?:print|debugPrint|NSLog)|throw\s+new\s+\w+)\s*$/;
+  start = Math.max(start, Math.min(lineStart, index - 4000));
+  const calls = /(?:\b(?:console|logger|log|Log)\.\w+|\b(?:print|debugPrint|NSLog)|throw\s+new\s+\w+|\bnew\s+[\w$]*Error)\s*$/;
   const open = [];
   let quote = null;
   for (let i = start; i < index; i++) {
@@ -1184,39 +1167,10 @@ function logCallOpenAbove(code, lineStart, index) {
       else if (c === quote || (c === "\n" && quote !== "`")) quote = null;
     } else if ((c === '"' || c === "'" || c === "`") && !proseApostrophe(code, i)) quote = c;
     else if (c === "/" && isRegexStart(code, i)) i = skipRegex(code, i) - 1;
-    else if (c === "(") open.push(i < lineStart && calls.test(code.slice(Math.max(start, i - 60), i)));
+    else if (c === "(") open.push(calls.test(code.slice(Math.max(start, i - 60), i)));
     else if (c === ")") open.pop();
   }
   return open.includes(true);
-}
-
-// True when the `(` at `open` has no matching `)` before the end of `text`:
-// scan forward tracking paren depth, skipping string literals so a paren
-// inside a message neither closes nor opens the call.
-function callStillOpen(text, open) {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\"" || c === "'" || c === "`") {
-      const quote = c;
-      i++;
-      while (i < text.length && text[i] !== quote) {
-        if (text[i] === "\\") i++;
-        i++;
-      }
-      continue;
-    }
-    if (c === "/" && isRegexStart(text, i)) {
-      i = skipRegex(text, i) - 1;
-      continue;
-    }
-    if (c === "(") depth++;
-    else if (c === ")") {
-      depth--;
-      if (depth === 0) return false;
-    }
-  }
-  return depth > 0;
 }
 
 // Index just past the bracket that closes the one at `open`.
@@ -3089,10 +3043,7 @@ const rules = [
     find({ code }) {
       const hits = [];
       for (const m of matches(/\b(?:wh)?oops\b|something went wrong|\boh no\b|\buh[- ]?oh\b|\ban (?:unexpected |unknown )?error (?:has )?occurred\b/i, code)) {
-        // Log calls and thrown errors never reach the user, so skip a match
-        // inside one: console.*, logger.*, Log.*, print, debugPrint, NSLog,
-        // or `throw new Error(...)`. Only the call itself hides the match —
-        // visible copy after the call closed on the same line still flags.
+        // Skip internal messages in log calls and error constructors.
         if (insideLogCall(code, m.index)) continue;
         hits.push(m.index);
       }
