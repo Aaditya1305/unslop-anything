@@ -2140,7 +2140,7 @@ const rules = [
     id: "tracked-caps-label",
     family: "looks-generated",
     severity: "minor",
-    stacks: ["js", "web", "css", "swift"],
+    stacks: ["js", "web", "css", "swift", "kotlin", "xml", "dart"],
     message: "Small label in tracked capitals, the eyebrow above every section.",
     fix: "Use sentence case in the body face, one step smaller, without letter spacing. Or delete the label and let the heading carry the section.",
     find({ code, stack }) {
@@ -2167,6 +2167,34 @@ const rules = [
         for (const m of matches(/\.textCase\(\s*\.uppercase\s*\)/, code)) {
           const around = code.slice(Math.max(0, m.index - 160), m.index + 160);
           if (/\.(?:tracking|kerning)\(\s*[1-9]/.test(around)) hits.push(m.index);
+        }
+      }
+      const capsText = (m) => {
+        const open = code.lastIndexOf("Text(", m.index);
+        if (open === -1 || m.index - open > 300) return false;
+        const window = code.slice(open, m.index + 400);
+        const close = closeIndex(window, 4);
+        if (close !== -1 && close < m.index - open) return false;
+        const lit = /^Text\(\s*(?:text\s*=\s*)?(["'])([^"'\n]*)\1\s*(\.(?:toUpperCase|uppercase)\s*\()?/.exec(window.slice(0, close === -1 ? undefined : close));
+        return !!lit && (!!lit[3] || (!/[a-z]/.test(lit[2]) && (lit[2].match(/[A-Z]/g) || []).length >= 3));
+      };
+      if (stack === "dart") {
+        for (const m of matches(/\bletterSpacing:\s*(\d+(?:\.\d+)?)/, code)) {
+          if (+m[1] >= 1 && capsText(m)) hits.push(m.index);
+        }
+      }
+      if (stack === "kotlin") {
+        for (const m of matches(/letterSpacing\s*=\s*(\d+(?:\.\d+)?)\.sp\b/, code)) {
+          if (+m[1] >= 1 && capsText(m)) hits.push(m.index);
+        }
+      }
+      if (stack === "xml") {
+        for (const m of matches(/android:textAllCaps\s*=\s*["']true["']/, code)) {
+          const open = code.lastIndexOf("<", m.index);
+          const close = code.indexOf(">", m.index);
+          const block = code.slice(open === -1 ? Math.max(0, m.index - 200) : open, close === -1 ? m.index + 200 : close);
+          const ls = /android:letterSpacing\s*=\s*["'](\d+(?:\.\d+)?)["']/.exec(block);
+          if (ls && +ls[1] >= 0.05) hits.push(m.index);
         }
       }
       return hits;
