@@ -379,6 +379,26 @@ test("buzzword-copy flags common filler from issue #405", () => {
   assert.deepStrictEqual(buzz("const allInOne = true;\n", "a.ts"), []);
 });
 
+test("buzzword-copy skips all-in-one inside identifiers, not copy (issue #475)", () => {
+  // Issue #475: all-in-one in a URL slug, a class name, an i18n key or a CSS
+  // selector is an identifier, never copy shown to a user.
+  const buzz = (src, file) => scanSource(src, file).filter((f) => f.rule === "buzzword-copy").map((f) => f.line);
+  const page = [
+    '<a href="/products/all-in-one">Bundle</a>',
+    '<div class="all-in-one-card">x</div>',
+    '<p>{{ t("pricing.all-in-one") }}</p>',
+    "<p>Everything you need, all in one place.</p>",
+  ].join("\n") + "\n";
+  assert.deepStrictEqual(buzz(page, "page.html"), [4]);
+  assert.deepStrictEqual(buzz(".all-in-one-card { padding: 8px; }\n", "page.css"), []);
+  assert.deepStrictEqual(buzz('export const C = () => <div className="all-in-one-card">x</div>;\n', "c.tsx"), []);
+  // Near misses: the phrase as copy still fires.
+  assert.deepStrictEqual(buzz("<p>The all-in-one workspace for your team</p>\n", "Hero.tsx"), [1]);
+  assert.deepStrictEqual(buzz("<p>Your all in one platform</p>\n", "Hero.tsx"), [1]);
+  assert.deepStrictEqual(buzz("<p>One app. All-in-one.</p>\n", "Hero.tsx"), [1]);
+  assert.deepStrictEqual(buzz("<p>Notes, tasks and chat, all-in-one. Free.</p>\n", "Hero.tsx"), [1]);
+});
+
 test("ignore comments from before the rename still work", () => {
   const src = '// unslopovich-ignore oops-error\nconst a = "Oops";\nconst b = "Oops"; // unslopovich-ignore\nconst c = "Oops";\n';
   assert.deepStrictEqual(scanSource(src, "a.ts").map((f) => f.line), [4]);

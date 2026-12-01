@@ -3106,6 +3106,11 @@ const rules = [
         if (/^unleash$/i.test(m[0]) && /\b(?:const|let|var|new)\s+$/.test(before)) continue;
         // An object key or destructured name needs a brace or a key colon, so `Dream, unleash, create.` is copy.
         if (m[0] === "unleash" && (/^\.[A-Za-z_$]/.test(after) || (/\{[^{}]*$/.test(before) && /[{,]\s*$/.test(before) && /^\s*[:,}]/.test(after)))) continue;
+        // `all-in-one` with a `/`, `.`, `-`, `_` or a letter or digit right before
+        // or after it sits inside a URL slug, class name, i18n key or CSS selector,
+        // so it is an identifier, not copy (#475). Only the hyphenated form can sit
+        // inside an identifier, so the space form ("all in one") is left alone.
+        if (/^all-in-one$/i.test(m[0]) && (/[/.\-_A-Za-z0-9]$/.test(before) || /^(?:[/\-_A-Za-z0-9]|\.\w)/.test(after))) continue;
         hits.push(m.index);
       }
       return hits;
