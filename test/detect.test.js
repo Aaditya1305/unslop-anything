@@ -4871,6 +4871,99 @@ test("status-dot reads effective declarations within one CSS rule", () => {
   assert.strictEqual(dots(`<div style="color:red; width:8px;"></div>\n<span style='color:red; width:8px; height:8px;'></span>\n<span style='color:red; border-radius:50%;'></span>`, "a.html"), 0);
 });
 
+test("default-lucide flags three stock feature icons once, on the import line", () => {
+  const rulesFor = (src, file = "Features.tsx") => scanSource(src, file).filter((f) => f.rule === "default-lucide");
+  const icons = (attrs = "") => [
+    "export const Features = () => (",
+    "  <>",
+    `    <Zap className="h-6 w-6 text-primary"${attrs} />`,
+    `    <Rocket className="h-6 w-6 text-primary"${attrs} />`,
+    `    <Shield className="h-6 w-6 text-primary"${attrs} />`,
+    "  </>",
+    ");",
+  ].join("\n");
+  const example = 'import { Zap, Rocket, Shield, ArrowRight } from "lucide-react";\n\n' + icons() + "\n";
+  assert.deepStrictEqual(rulesFor(example).map((f) => f.line), [1]);
+
+  // A house stroke on the icons is a choice, not the default.
+  const stroked = 'import { Zap, Rocket, Shield, ArrowRight } from "lucide-react";\n\n' + icons(" strokeWidth={1.5}") + "\n";
+  assert.deepStrictEqual(rulesFor(stroked), []);
+  const absolute = 'import { Zap, Rocket, Shield } from "lucide-react";\n\n' + icons(" absoluteStrokeWidth") + "\n";
+  assert.deepStrictEqual(rulesFor(absolute), []);
+
+  // A stroke on the file's own hand-drawn SVG does not touch the Lucide icons.
+  const custom = [
+    'import { Zap, Rocket, Shield } from "lucide-react";',
+    "",
+    icons(),
+    "export const Logo = () => (",
+    '  <svg viewBox="0 0 24 24" strokeWidth={1.5} onClick={() => go(a > b)}>',
+    '    <path d="M4 12h16" stroke-width="3" />',
+    "  </svg>",
+    ");",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(rulesFor(custom).map((f) => f.line), [1]);
+  const label = custom.replace("</svg>", '  <text x="2" y="20" strokeWidth={2}>Logo</text>\n  </svg>');
+  assert.deepStrictEqual(rulesFor(label).map((f) => f.line), [1]);
+  const tspan = custom.replace("</svg>", '  <text><tspan stroke-width="2">L</tspan></text>\n  </svg>');
+  assert.deepStrictEqual(rulesFor(tspan).map((f) => f.line), [1]);
+  const image = custom.replace("</svg>", '  <image href="logo.png" strokeWidth={2} />\n  </svg>');
+  assert.deepStrictEqual(rulesFor(image).map((f) => f.line), [1]);
+  // ...but icons nested in an expression on a plain SVG tag keep their stroke.
+  const nested = [
+    'import { Zap, Rocket, Shield } from "lucide-react";',
+    "",
+    "export const Badge = () => (",
+    '  <g children={<><Zap strokeWidth={1.5} /><Rocket strokeWidth={1.5} /><Shield strokeWidth={1.5} /></>} />',
+    ");",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(rulesFor(nested), []);
+  // An apostrophe in nested JSX text is not a quote, so the stroke after it is kept.
+  const apostrophe = nested.replace(
+    /<g children=\{.*\} \/>/,
+    "<g children={ok ? <Zap strokeWidth={1.5} /> : <span>Don't stop</span>} />",
+  );
+  assert.notStrictEqual(apostrophe, nested);
+  assert.deepStrictEqual(rulesFor(apostrophe), []);
+  assert.deepStrictEqual(rulesFor(apostrophe.replace(/strokeWidth=\{1\.5\} /, "")).map((f) => f.line), [1]);
+
+  // Interface chrome is what an icon set is for.
+  assert.deepStrictEqual(rulesFor('import { ChevronDown, X, Menu, Search } from "lucide-react";\n'), []);
+
+  // Two feature icons are normal; the tell is the grid.
+  assert.deepStrictEqual(rulesFor('import { Zap, Rocket, ArrowRight } from "lucide-react";\n'), []);
+
+  // Names count only whole, so lookalikes and Sparkles stay out of the count.
+  assert.deepStrictEqual(rulesFor('import { Zap, ShieldOff, Stars, Sparkles, Starburst } from "lucide-react";\n'), []);
+
+  // The ...Icon and Lucide... aliases count, as do renames and other Lucide packages.
+  assert.deepStrictEqual(rulesFor('import { ZapIcon, LucideRocket, Target as Aim } from "lucide-react";\n').length, 1);
+  assert.deepStrictEqual(rulesFor('import { Zap, Zap as Bolt, ZapIcon } from "lucide-react";\n'), []);
+  assert.deepStrictEqual(rulesFor('import { Zap, Rocket, Shield } from "react-feather";\n'), []);
+  assert.deepStrictEqual(rulesFor('import { Award, Layers, Cpu } from "@lucide/svelte";\n', "a.svelte").length, 1);
+  assert.deepStrictEqual(rulesFor('import { Users, Lock, Globe, Bell, Star, Heart, CheckCircle } from "lucide-react";\n'), []);
+});
+
+test("default-lucide flags a Vue SFC importing from lucide-vue-next", () => {
+  const sfc = [
+    "<script setup>",
+    'import { Zap, Rocket, Shield } from "lucide-vue-next";',
+    "</script>",
+    "<template>",
+    "  <Zap class=\"h-6 w-6\" />",
+    "  <Rocket class=\"h-6 w-6\" />",
+    "  <Shield class=\"h-6 w-6\" />",
+    "</template>",
+    "",
+  ].join("\n");
+  const found = scanSource(sfc, "Features.vue").filter((f) => f.rule === "default-lucide");
+  assert.deepStrictEqual(found.map((f) => f.line), [2]);
+  const stroked = sfc.replace(/<(Zap|Rocket|Shield) /g, '<$1 :stroke-width="1.5" ');
+  assert.deepStrictEqual(scanSource(stroked, "Features.vue").filter((f) => f.rule === "default-lucide"), []);
+});
+
 test("default-font flags Inter as the only font on a website", () => {
   const linesFor = (src, file) => scanSource(src, file).filter((f) => f.rule === "default-font").map((f) => f.line);
   // The two files from the issue.

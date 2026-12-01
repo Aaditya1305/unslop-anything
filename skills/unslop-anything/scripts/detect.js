@@ -719,6 +719,83 @@ function walkTag(text, from, own, onExpression) {
   return -1;
 }
 
+// Like tagEnd, but JSX inside an attribute expression is read as JSX, so an
+// apostrophe in its text (<p>Don't stop</p>) is not taken for a quote. -1 when
+// nothing closes the tag.
+function jsxTagEnd(text, from, onExpression) {
+  let quote = null;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "{") {
+      const close = jsxExpressionEnd(text, i + 1);
+      if (close === -1) return -1;
+      onExpression?.(i + 1, close);
+      i = close;
+    } else if (c === ">") return i;
+  }
+  return -1;
+}
+
+// Index of the "}" closing a JSX expression that starts at `from`, or -1.
+function jsxExpressionEnd(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const skipped = skipExpressionLiteral(text, i, text.length);
+    if (skipped !== i) {
+      i = skipped - 1;
+      continue;
+    }
+    const c = text[i];
+    if (c === "/" && regexInExpression(text, i)) i = skipRegex(text, i) - 1;
+    else if (c === "{") depth++;
+    else if (c === "}") {
+      if (depth === 0) return i;
+      depth--;
+    } else if (c === "<" && /[A-Za-z>]/.test(text[i + 1] ?? "") && jsxCanStart(text, i)) {
+      const end = jsxElementEnd(text, i);
+      if (end === -1) return -1;
+      i = end - 1;
+    }
+  }
+  return -1;
+}
+
+// A "<" starts JSX after an operator, an opening bracket, an arrow or
+// return; after a value it is a comparison (a <b).
+function jsxCanStart(text, i) {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(text[j])) j--;
+  if (j < 0 || "(,=:?&|{[!".includes(text[j])) return true;
+  if (text[j] === ">" && text[j - 1] === "=") return true;
+  return /\breturn$/.test(text.slice(Math.max(0, j - 6), j + 1));
+}
+
+// Index just past the JSX element starting at `at`, children included, or -1.
+function jsxElementEnd(text, at) {
+  const name = /^<([A-Za-z][\w:.-]*)?/.exec(text.slice(at, at + 200))[0];
+  const open = jsxTagEnd(text, at + name.length);
+  if (open === -1) return -1;
+  if (text[open - 1] === "/") return open + 1;
+  for (let i = open + 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") {
+      i = jsxExpressionEnd(text, i + 1);
+      if (i === -1) return -1;
+    } else if (c === "<" && text[i + 1] === "/") {
+      const close = text.indexOf(">", i);
+      return close === -1 ? -1 : close + 1;
+    } else if (c === "<" && /[A-Za-z>]/.test(text[i + 1] ?? "")) {
+      const end = jsxElementEnd(text, i);
+      if (end === -1) return -1;
+      i = end - 1;
+    }
+  }
+  return -1;
+}
+
 function exactIoniconSparkleValue(value, isAngularBinding = false) {
   const variants = /^(?:sparkles(?:-outline|-sharp)?|sparkles(?:Outline|Sharp))$/;
   let candidate = value.trim();
@@ -2082,6 +2159,57 @@ const rules = [
       }
 
       return hits.sort((a, b) => a - b);
+    },
+  },
+  {
+    id: "default-lucide",
+    family: "looks-generated",
+    severity: "minor",
+    stacks: ["js", "web"],
+    message: "Lucide's generic feature icons (Zap, Rocket, Shield...) at the default stroke (first import in this file).",
+    fix: "Pick icons that name the action, not the mood. If the set should stay, give it a house style (stroke width, size) instead of the defaults. If the stroke is already set globally on .lucide in CSS, add default-lucide to ignoreRules in .unslop-anything/config.json.",
+    find({ code }) {
+      // Reported once per file, like transition-all: the tell is a grid of
+      // three or more stock feature icons, not one icon. Sparkles is left
+      // to sparkle-icon. A name counts only as a whole name, with Lucide's
+      // `...Icon` and `Lucide...` aliases, so ShieldOff or Stars stay quiet.
+      // A stroke set on the file's own hand-drawn <svg> or <path> says
+      // nothing about the Lucide icons, so those tags are blanked first.
+      // An attribute expression holding JSX (children={<Zap ... />}) is
+      // kept, since the icons inside it carry their own stroke.
+      let strokes = code;
+      const plainSvg = /<(?:svg|g|path|circle|rect|line|polyline|polygon|ellipse|use|image|text|tspan|textPath|symbol|marker|defs|clipPath|mask|pattern)(?=[\s/>])/;
+      for (const m of matches(plainSvg, code)) {
+        let kept = [];
+        const keep = (open, close) => {
+          if (/<[A-Za-z]/.test(code.slice(open, close))) kept.push([open, close]);
+        };
+        let end = jsxTagEnd(code, m.index + 1, keep);
+        if (end === -1) {
+          kept = [];
+          end = tagEnd(code, m.index + 1, keep);
+        }
+        if (end === -1) continue;
+        let blank = " ".repeat(end - m.index);
+        for (const [open, close] of kept) {
+          blank = blank.slice(0, open - m.index) + code.slice(open, close) + blank.slice(close - m.index);
+        }
+        strokes = strokes.slice(0, m.index) + blank + strokes.slice(end);
+      }
+      if (/(?<![\w-])(?:strokeWidth|stroke-width|absoluteStrokeWidth)(?![\w-])/.test(strokes)) return [];
+      const feature = /^(?:Lucide)?(Zap|Rocket|Shield|ShieldCheck|TrendingUp|Target|Award|Layers|Cpu)(?:Icon)?$/;
+      const re = /\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*["'](?:lucide-(?:react|react-native|vue-next|svelte|angular|preact|solid)|@lucide\/(?:vue|svelte|astro))["']/;
+      const names = new Set();
+      let first = -1;
+      for (const m of matches(re, code)) {
+        if (first === -1) first = m.index;
+        for (const specifier of m[1].split(",")) {
+          const name = /^\s*(?:type\s+)?([\w$]+)/.exec(specifier)?.[1];
+          const base = name && feature.exec(name)?.[1];
+          if (base) names.add(base);
+        }
+      }
+      return names.size >= 3 ? [first] : [];
     },
   },
   {
