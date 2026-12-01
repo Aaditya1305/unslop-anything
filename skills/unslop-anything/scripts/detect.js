@@ -1728,6 +1728,46 @@ const rules = [
     },
   },
   {
+    id: "default-font",
+    family: "looks-generated",
+    severity: "minor",
+    stacks: ["js", "web", "css"],
+    message: "Inter is the only font: the default of generated websites.",
+    fix: "Pick a type system for this product, or use the platform's system stack. Keep it if the brand chose it, and record that in .unslop-anything/chart.md.",
+    find({ code }) {
+      // Every family the file loads or sets first, with where Inter shows up.
+      // One finding per file, on the first Inter, and none when a second
+      // family is loaded too: a display face plus Inter for UI is a pairing.
+      const inter = [];
+      const others = new Set();
+      const add = (name, index) => {
+        const family = name.trim().replace(/^(["'])(.*)\1$/, "$2").trim().toLowerCase();
+        if (!family || /^var\(|^(?:-apple-system|blinkmacsystemfont|system-ui|ui-[a-z-]+|serif|sans-serif|monospace|cursive|fantasy|math|emoji|inherit|initial|unset|revert|revert-layer)$/.test(family)) return;
+        if (family === "inter" || family === "inter var") inter.push(index);
+        else others.add(family);
+      };
+      for (const m of matches(/\bimport\s*\{([^}]*)\}\s*from\s*["']next\/font\/google["']/, code)) {
+        for (const name of m[1].split(",")) add(name.replace(/^\s*type\s+/, "").replace(/\s+as\s+\w+\s*$/, "").replace(/_/g, " "), m.index);
+      }
+      for (const m of matches(/["']next\/font\/local["']/, code)) others.add("next/font/local");
+      for (const m of matches(/["']@fontsource(?:-variable)?\/([\w-]+)(?:\/[^"'\n]*)?["']/, code)) add(m[1].replace(/-/g, " "), m.index);
+      // Google Fonts: css2 repeats family=, the old css API joins families with |.
+      for (const m of matches(/fonts\.googleapis\.com\/css2?\?[^"')\s]*/, code)) {
+        for (const f of m[0].matchAll(/(?:[?&]|&amp;)family=([^&]*)/g)) {
+          for (const name of f[1].split(/\||%7C/i)) add(name.split(":")[0].replace(/\+|%20/g, " "), m.index);
+        }
+      }
+      // The first family only: a quoted name, or plain text up to a comma or
+      // the end of the declaration. Quotes and < > also end it, so an inline
+      // style="font-family: Inter" stops at its own closing quote. An unquoted
+      // name can span lines (Inter\n Tight is Inter Tight), so its whitespace
+      // is collapsed. --font-family is a custom property, not a declaration.
+      for (const m of matches(/(?<![\w-])font-family\s*:\s*("[^"\n]*"|'[^'\n]*'|[^,;{}"'<>]*)/, code)) add(m[1].replace(/!\s*important\s*$/i, "").replace(/\s+/g, " "), m.index);
+      for (const m of matches(/\bfontFamily\s*:\s*\[?\s*(?:"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`)/, code)) add((m[1] ?? m[2] ?? m[3]).split(",")[0], m.index);
+      return inter.length && !others.size ? [Math.min(...inter)] : [];
+    },
+  },
+  {
     id: "glow-shadow",
     family: "looks-generated",
     severity: "minor",

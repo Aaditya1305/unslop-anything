@@ -339,7 +339,7 @@ const GOLDEN = {
   "web/Landing.tsx": ["gradient-text:13", "unverified-claim:14", "img-no-alt:15", "clickable-div:19", "focus-removed:23", "placeholder-label:23", "tracked-caps-label:12", "decorative-pulse:16", "reduced-motion:16", "transition-all:19", "hover-scale:19", "icon-tile:20", "slop-gradient:13", "status-dot:16", "entrance-everywhere:26"],
   "web/Pricing.vue": ["clickable-div:4", "img-no-alt:7", "transition-all:4", "hover-scale:4"],
   "web/index.html": ["zoom-disabled:4"],
-  "web/styles.css": ["focus-removed:8", "gradient-text:18", "gradient-text:19", "tracked-caps-label:2", "transition-all:9", "hover-scale:12", "reduced-motion:24", "slop-gradient:17", "decorative-pulse:23"],
+  "web/styles.css": ["focus-removed:12", "gradient-text:22", "gradient-text:23", "tracked-caps-label:6", "transition-all:13", "hover-scale:16", "reduced-motion:28", "slop-gradient:21", "decorative-pulse:27", "default-font:2"],
 };
 
 test("every slop fixture file is in the golden list", () => {
