@@ -1411,14 +1411,16 @@ function gradientScope(text, start, name) {
   const apply = /^\s*\.apply\s*\{/.exec(text.slice(end));
   if (apply) scope += text.slice(end, closeOf(text, end + apply[0].length - 1));
   // The assignment may sit on the line above: "const g =\n  ctx.create...".
-  const assigned = /([A-Za-z_$][\w$]*)\s*=\s*(?:new\s+)?[\w$.]*$/.exec(text.slice(Math.max(0, start - 200), start));
+  const assigned = /([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.]+[?!]?\s*)?=\s*(?:new\s+)?[\w$.]*$/.exec(text.slice(Math.max(0, start - 200), start));
   if (assigned) {
     // Identifier characters only, so "$" is the one character to escape. The
     // lookbehind is the identifier boundary: \b fails before "$g", and a
     // preceding "." would make it another object's member (other.g).
     const variable = assigned[1].replace(/\$/g, "\\$");
     const region = bindingRegion(text.slice(end), variable);
-    for (const call of matches(new RegExp(`(?<![\\w$.])${variable}\\.(?:addColorStop|setColors)\\s*\\(|(?<![\\w$.])${variable}\\.colors\\s*=(?!=)`), region)) {
+    // A self./this. receiver is the same variable (a Swift or JS property).
+    const recv = "(?<![\\w$.])(?:(?:self|this)\\.)?";
+    for (const call of matches(new RegExp(`${recv}${variable}\\.(?:addColorStop|setColors)\\s*\\(|${recv}${variable}\\.colors\\s*=(?!=)`), region)) {
       const after = call.index + call[0].length;
       let tail;
       if (call[0].endsWith("(")) {
@@ -1776,7 +1778,8 @@ const rules = [
       if (/^(?:icons?|logos?|brands?)$/i.test(lastWord || "")) return [];
       const hits = [];
       let spent = 0;
-      for (const m of matches(/(?<!<\/)(?:LinearGradient|linearGradient|RadialGradient|radialGradient|SweepGradient|AngularGradient|ConicGradient|EllipticalGradient|ellipticalGradient|MeshGradient|Brush\.(?:linear|radial|horizontal|vertical|sweep)Gradient|linear-gradient|radial-gradient|conic-gradient|GradientDrawable|<gradient\b)/, code)) {
+      // CAGradientLayer is UIKit's gradient; its colors come from layer.colors (issue #468).
+      for (const m of matches(/(?<!<\/)(?:LinearGradient|linearGradient|RadialGradient|radialGradient|SweepGradient|AngularGradient|ConicGradient|EllipticalGradient|ellipticalGradient|MeshGradient|Brush\.(?:linear|radial|horizontal|vertical|sweep)Gradient|linear-gradient|radial-gradient|conic-gradient|GradientDrawable|CAGradientLayer|<gradient\b)/, code)) {
         const lineStart = code.lastIndexOf("\n", m.index) + 1;
         if (/^\s*(?:import|export\s+\{|from)\b/.test(code.slice(lineStart, m.index))) continue;
         // Only the gradient's own stops count, not whatever follows it.
