@@ -3089,25 +3089,50 @@ const rules = [
       // Ids a <label for/htmlFor> in this file points to (static strings only).
       const labelledBy = new Set();
       const attrValue = (v) => v.replace(/^[{"'\s]+|[}"'\s]+$/g, "");
-      for (const m of matches(/<label\b[^<>]*?\s:?(?:htmlFor|for)\s*=\s*("[^"]+"|'[^']+'|\{[^{}]+\})/, code)) {
+      // shadcn/ui's <Label> renders a <label> (issue #495).
+      for (const m of matches(/<[lL]abel\b[^<>]*?\s:?(?:htmlFor|for)\s*=\s*("[^"]+"|'[^']+'|\{[^{}]+\})/, code)) {
         labelledBy.add(attrValue(m[1]));
       }
-      // Ranges wrapped in a <label>...</label> pair.
+      // Ranges wrapped in a <label>...</label> (or <Label>...</Label>) pair.
       const wrapped = [];
-      for (const m of matches(/<label\b[^<>]*>/, code)) {
-        const tag = m[0];
-        if (/\/\s*>$/.test(tag)) continue;
-        const close = code.indexOf("</label>", m.index + tag.length);
+      // The opening tag is read to its real end, so `className={n < 1 ? ...}` does not cut it.
+      for (const m of matches(/<([lL]abel)(?=[\s/>])/, code)) {
+        const tagClose = tagEnd(code, m.index + m[0].length);
+        if (tagClose === -1 || code[tagClose - 1] === "/") continue;
+        const close = code.indexOf(`</${m[1]}>`, tagClose + 1);
         if (close !== -1) wrapped.push([m.index, close]);
+      }
+      for (const m of matches(/<(FormControl|FormItem|Field\.Root)(?=[\s/>])/, code)) {
+        const tagClose = tagEnd(code, m.index + m[0].length);
+        if (tagClose === -1 || code[tagClose - 1] === "/") continue;
+        let depth = 1;
+        let close = -1;
+        for (const t of matches(new RegExp(`<(/?)${m[1].replace(".", "\\.")}(?=[\\s/>])`), code.slice(tagClose))) {
+          if (t[1]) {
+            if (--depth === 0) { close = tagClose + t.index; break; }
+          } else {
+            const end = tagEnd(code, tagClose + t.index + t[0].length);
+            if (end !== -1 && code[end - 1] !== "/") depth++;
+          }
+        }
+        if (close === -1) continue;
+        const body = code.slice(tagClose, close);
+        if (!/<(?:FormLabel|Field\.Label)(?=[\s/>])/.test(body)) continue;
+        const fields = [...matches(/<(?:input|textarea|Input|Textarea)(?=[\s/>])/, body)].filter((f) => /[\s:]placeholder\s*=/.test(body.slice(f.index, tagEnd(body, f.index + f[0].length))));
+        if (fields.length === 1) wrapped.push([m.index, close]);
       }
       const hits = [];
       const budget = { spent: 0 };
-      for (const m of matches(/<(?:input|textarea)(?=[\s/>])/, code)) {
+      // shadcn/ui's <Input> and <Textarea> render a bare <input>/<textarea> (issue #495).
+      for (const m of matches(/<(?:input|textarea|Input|Textarea)(?=[\s/>])/, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index, budget);
         const tag = code.slice(m.index, end === -1 ? undefined : end);
         if (!/[\s:]placeholder\s*=/.test(tag)) continue;
         if (/[\s:]aria-label\s*=|[\s:]aria-labelledby\s*=/.test(tag)) continue;
+        // HeroUI and Mantine inputs render their own label from a label prop.
+        // Quoted values are blanked first, so placeholder="label=value" is not a label prop.
+        if (/^<[IT]/.test(tag) && /\slabel\s*=/.test(tag.replace(/"[^"]*"|'[^']*'/g, '""'))) continue;
         const type = /[\s:]type\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*"([^"]*)"\s*\}|\{\s*'([^']*)'\s*\})/.exec(tag);
         const typeVal = (type?.[1] ?? type?.[2] ?? type?.[3] ?? type?.[4] ?? "").toLowerCase();
         // Hidden and submit inputs need no label; a search input with

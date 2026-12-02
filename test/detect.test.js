@@ -2490,6 +2490,33 @@ test("placeholder-label flags inputs that use a placeholder as their only label"
   assert.deepStrictEqual(rulesFor('<input placeholder="Email" onChange={() => setEmail(v)} />\n'), ["placeholder-label"]);
 });
 
+test("placeholder-label checks shadcn/ui <Input> and <Textarea> (issue #495)", () => {
+  const rulesFor = (src) => scanSource(src, "a.tsx").map((f) => f.rule);
+  // The issue's repro.
+  assert.deepStrictEqual(rulesFor('<Input placeholder="Email" />\n'), ["placeholder-label"]);
+  assert.deepStrictEqual(rulesFor('<Textarea placeholder="Message" />\n'), ["placeholder-label"]);
+  // The same exemptions as the lowercase tags, with shadcn's <Label>.
+  assert.deepStrictEqual(rulesFor('<Input placeholder="Email" aria-label="Email" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<Label htmlFor="email">Email</Label>\n<Input id="email" placeholder="you@example.com" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<Label>Email <Input placeholder="you@example.com" /></Label>\n'), []);
+  assert.deepStrictEqual(rulesFor('<Label htmlFor="name">Name</Label>\n<Input id="email" placeholder="Email" />\n'), ["placeholder-label"]);
+  // HeroUI / Mantine inputs carry their own label prop.
+  assert.deepStrictEqual(rulesFor('<Input label="Email" placeholder="you@example.com" />\n'), []);
+  // "label=" inside another attribute's value is not a label prop.
+  assert.deepStrictEqual(rulesFor('<Input placeholder="Filter by label=value" />\n'), ["placeholder-label"]);
+  // A wrapping <Label> whose attributes hold a comparison still wraps the field.
+  assert.deepStrictEqual(rulesFor('<Label className={count < 1 ? "empty" : "filled"}>Email <Input placeholder="Email" /></Label>\n'), []);
+  assert.deepStrictEqual(rulesFor('<label className={count < 1 ? "empty" : "filled"}>Email <input placeholder="Email" /></label>\n'), []);
+  assert.deepStrictEqual(rulesFor('<FormControl>\n  <FormLabel>Email</FormLabel>\n  <Input placeholder="you@example.com" />\n</FormControl>\n'), []);
+  assert.deepStrictEqual(rulesFor('<Field.Root>\n  <Field.Label>Email</Field.Label>\n  <Input placeholder="you@example.com" />\n</Field.Root>\n'), []);
+  assert.deepStrictEqual(rulesFor('<FormItem>\n  <FormControl>\n    <Input placeholder="Search" />\n  </FormControl>\n</FormItem>\n'), ["placeholder-label"]);
+  assert.deepStrictEqual(rulesFor('<FormControl>\n  <FormLabel>Email</FormLabel>\n  <Input placeholder="you@example.com" />\n  <input type="hidden" name="source" value="signup" />\n</FormControl>\n'), []);
+  assert.deepStrictEqual(rulesFor('<FormControl>\n  <FormLabel>Email</FormLabel>\n  <Input placeholder="Email" />\n  <Input placeholder="Phone" />\n</FormControl>\n'), ["placeholder-label", "placeholder-label"]);
+  assert.deepStrictEqual(rulesFor('<FormControl>\n  <FormLabel>Email</FormLabel>\n  <FormControl>\n    <Input placeholder="Search" />\n  </FormControl>\n  <Input placeholder="you@example.com" />\n</FormControl>\n'), ["placeholder-label", "placeholder-label"]);
+  // Other components whose names start the same way are not inputs.
+  assert.deepStrictEqual(rulesFor('<InputGroup placeholder="Email" />\n<InputOTP placeholder="000000" />\n'), []);
+});
+
 test("unverified-claim allows one adjective between the number and the noun", () => {
   const rulesFor = (src) => scanSource(src, "a.tsx").map((f) => f.rule);
   assert.deepStrictEqual(rulesFor("<p>Join 10,000+ customers</p>\n"), ["unverified-claim"]);
