@@ -5607,6 +5607,17 @@ test("ignorePaths reads *, ? and ** inside whole path segments (issue #418)", ()
   }
 });
 
+test("unvirtualized-list catches List.generate in a Flutter scroll view (issue #470)", () => {
+  const lines = (src) => scanSource(src, "list.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  assert.deepStrictEqual(lines("SingleChildScrollView(child: Column(children: List.generate(items.length, (i) => ItemRow(items[i]))))"), [1]);
+  assert.deepStrictEqual(lines("ListView(children: List.generate(items.length, (i) => ItemRow(items[i])))"), [1]);
+  assert.deepStrictEqual(lines("ListView(children: [Header(), ...List.generate(items.length, (i) => ItemRow(items[i]))])"), [1]);
+
+  // A horizontal scroller stays quiet, like the .map( form.
+  assert.deepStrictEqual(lines("SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: List.generate(chips.length, (i) => Chip(chips[i]))))"), []);
+  assert.deepStrictEqual(lines("ListView(scrollDirection: Axis.horizontal, children: List.generate(chips.length, (i) => Chip(chips[i])))"), []);
+});
+
 test("decorative-pulse and reduced-motion leave shadcn/ui's Skeleton alone (issue #497)", () => {
   const rules = (src, file) => scanSource(src, file, { kind: "web" }).map((f) => f.rule);
   const shadcn = 'function Skeleton({ className, ...props }) {\n  return <div data-slot="skeleton" className={cn("bg-accent animate-pulse rounded-md", className)} {...props} />\n}\n';
