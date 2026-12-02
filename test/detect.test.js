@@ -4951,6 +4951,40 @@ test("drawer-nav catches Android XML's DrawerLayout, androidx and support librar
   assert.deepStrictEqual(drawerLines("<FrameLayout>\n  <!-- <androidx.drawerlayout.widget.DrawerLayout /> -->\n</FrameLayout>\n"), []);
 });
 
+test("drawer-nav catches React Native's DrawerLayoutAndroid (issue #463)", () => {
+  const drawerLines = (src, file = "Drawer.tsx") =>
+    scanSource(src, file, { kind: "mobile" }).filter((f) => f.rule === "drawer-nav").map((f) => f.line);
+
+  const flagged = [
+    'import { DrawerLayoutAndroid, Text } from "react-native";',
+    "export const Home = () => (",
+    '  <DrawerLayoutAndroid drawerWidth={300} renderNavigationView={() => <Text>Inbox</Text>}>',
+    "    <Text>Home</Text>",
+    "  </DrawerLayoutAndroid>",
+    ");",
+  ].join("\n");
+  assert.deepStrictEqual(drawerLines(flagged), [3]);
+
+  const importOnly = [
+    'import { DrawerLayoutAndroid, Text, View } from "react-native";',
+    "export const Home = () => <View><Text>Home</Text></View>;",
+  ].join("\n");
+  assert.deepStrictEqual(drawerLines(importOnly), []);
+
+  const typeOnly = [
+    'import { useRef } from "react";',
+    'import type { DrawerLayoutAndroid } from "react-native";',
+    "export const useDrawer = () => useRef<DrawerLayoutAndroid>(null);",
+  ].join("\n");
+  assert.deepStrictEqual(drawerLines(typeOnly), []);
+  assert.deepStrictEqual(drawerLines('const ref = useRef <DrawerLayoutAndroid>(null);\n'), []);
+  assert.deepStrictEqual(drawerLines('const ref = useRef<DrawerLayoutAndroid | null>(null);\n'), []);
+  assert.deepStrictEqual(drawerLines('<DrawerLayoutAndroid\n  ref={drawer}\n  renderNavigationView={nav}>\n</DrawerLayoutAndroid>\n'), [1]);
+  assert.deepStrictEqual(drawerLines('<View>Hello<DrawerLayoutAndroid /></View>\n'), [1]);
+
+  assert.deepStrictEqual(drawerLines("// <DrawerLayoutAndroid drawerWidth={300} />\n"), []);
+});
+
 test("decorative-pulse flags animate-bounce and looping CSS keyframe badges, not spinners (issue #383)", () => {
   const pulse = (src, file) => scanSource(src, file).filter((f) => f.rule === "decorative-pulse").map((f) => f.rule);
   // Tailwind bounce is reported like ping, guarded or not.
