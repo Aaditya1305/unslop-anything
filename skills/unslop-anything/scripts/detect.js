@@ -1136,6 +1136,25 @@ function ownerTag(code, index) {
   return null;
 }
 
+// A function that says whether an index sits inside a table header element: the nearest <thead>
+// or <TableHeader> tag before it is an opening one. A generic cell component (TableCell) is a
+// column header only in this context (#500). The tags are listed once, then looked up by binary
+// search, so a file full of cells stays linear.
+function tableHeaderLookup(code) {
+  let marks = null;
+  return (index) => {
+    if (!marks) marks = [...code.matchAll(/<(\/?)(?:thead|TableHeader)(?![\w.:-])/g)].map((m) => [m.index, !m[1]]);
+    let lo = 0;
+    let hi = marks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (marks[mid][0] < index) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && marks[lo - 1][1];
+  };
+}
+
 function decorativeAnimationName(value) {
   const name = value.trim().replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, "$1$2");
   return DECORATIVE_ANIMATION_NAME.test(name) ? name : null;
@@ -2543,8 +2562,23 @@ const rules = [
     fix: "Use sentence case in the body face, one step smaller, without letter spacing. Or delete the label and let the heading carry the section.",
     find({ code, stack }) {
       const hits = [];
+      const insideTableHeader = tableHeaderLookup(code);
       for (const m of matches(/["'`][^"'`\n]*\buppercase\b[^"'`\n]*["'`]/, code)) {
-        if (/\btracking-(?:wide|wider|widest|\[(?:\d|\.\d))/.test(m[0])) hits.push(m.index);
+        if (/\btracking-(?:wide|wider|widest|\[(?:\d|\.\d))/.test(m[0])) {
+          // Small tracked capitals are the standard style for table column
+          // headers, not a section eyebrow (#500). The opening tag that owns
+          // the class string: ownerTag reads the tag with walkTag, so a
+          // comparison inside a className expression (n < 1 ? ...) is not
+          // mistaken for the tag start, while a paragraph class and a string
+          // after </th> still report.
+          const owner = ownerTag(code, m.index);
+          const name = owner ? /^<([A-Za-z][\w:.-]*)/.exec(owner)?.[1] : null;
+          if (name && /^(?:th|TableHead)$/.test(name)) continue;
+          // A TableCell is a column header only inside a header context
+          // (<thead> or <TableHeader>); anywhere else it stays reportable.
+          if (name === "TableCell" && insideTableHeader(m.index)) continue;
+          hits.push(m.index);
+        }
       }
       if (stack === "js") {
         for (const m of matches(/textTransform:\s*["']uppercase["']/, code)) {
@@ -2558,6 +2592,81 @@ const rules = [
           const open = code.lastIndexOf("{", m.index);
           const close = code.indexOf("}", m.index);
           const block = code.slice(open, close === -1 ? undefined : close);
+          // A rule targeting a table header cell is not a section eyebrow (#500).
+          // The selector is only the current rule's prelude: in a web file the
+          // first rule of a <style> block would otherwise inherit the preceding
+          // HTML (a <thead> table above the style block) as its selector.
+          const prevClose = code.lastIndexOf("}", open - 1);
+          let selStart = prevClose + 1;
+          const lastStyle = [...code.slice(selStart, open).matchAll(/<style\b[^>]*>/gi)].pop();
+          if (lastStyle) selStart += lastStyle.index + lastStyle[0].length;
+          const selector = code.slice(selStart, open);
+          // A selector-list member targets a table header only when it has a
+          // th or thead *type* selector: a bare identifier at a compound
+          // selector start, not a fragment of a class (.thead-label), an id
+          // (#thead) or an attribute value. The rule is skipped only when
+          // every member qualifies, so a mixed list such as ".eyebrow, th"
+          // keeps its eyebrow finding whatever the member order.
+          // A negated thead is not a header restriction: :not(thead) matches
+          // elements outside a thead, so it must not suppress findings. Only a
+          // positive thead restriction (bare thead, thead th, :is(thead)) excludes.
+          // A relational :has(thead) is not a restriction either: it describes
+          // a descendant of the selected element, not the element or an ancestor.
+          const stripNotArgs = (s) => {
+            let out = "";
+            let i = 0;
+            const lower = s.toLowerCase();
+            while (i < s.length) {
+              const notAt = lower.indexOf(":not(", i);
+              const hasAt = lower.indexOf(":has(", i);
+              const at = notAt === -1 ? hasAt : hasAt === -1 ? notAt : Math.min(notAt, hasAt);
+              if (at === -1) {
+                out += s.slice(i);
+                break;
+              }
+              out += s.slice(i, at) + (lower.startsWith(":not(", at) ? ":not()" : ":has()");
+              let depth = 1;
+              let quote = "";
+              let j = at + 5;
+              while (j < s.length && depth > 0) {
+                const c = s[j];
+                if (quote) {
+                  if (c === quote) quote = "";
+                } else if (c === '"' || c === "'") quote = c;
+                else if (c === "(") depth++;
+                else if (c === ")") depth--;
+                j++;
+              }
+              i = j;
+            }
+            return out;
+          };
+          const hasTheadType = (s) => /(?:^|[\s>+~,(])thead(?![\w-])/.test(stripNotArgs(s));
+          const lastSegmentIsTh = (s) => {
+            // Split on combinators only at the top level: inside :nth-child(2n + 1)
+            // the "+" is arithmetic, not a combinator, so th:nth-child(2n + 1) stays
+            // a single compound selector while th .eyebrow still resolves to .eyebrow.
+            let depth = 0;
+            let quote = "";
+            let start = 0;
+            let last = "";
+            for (let i = 0; i <= s.length; i++) {
+              const c = s[i] ?? "";
+              if (i === s.length || (depth === 0 && !quote && /[\s>+~]/.test(c))) {
+                const seg = s.slice(start, i).trim();
+                if (seg) last = seg;
+                start = i + 1;
+              } else if (quote) {
+                if (c === quote) quote = "";
+              } else if (c === '"' || c === "'") quote = c;
+              else if (c === "(" || c === "[") depth++;
+              else if ((c === ")" || c === "]") && depth > 0) depth--;
+            }
+            return /^th(?![\w-])/.test(last);
+          };
+          const isHeaderMember = (member) => hasTheadType(member) || lastSegmentIsTh(member);
+          const members = splitCssValue(selector, ",").filter(Boolean);
+          if (members.length > 0 && members.every(isHeaderMember)) continue;
           if (/letter-spacing:\s*(?:(?:0?\.(?:0[5-9]|[1-9])\d*|[1-9][\d.]*)r?em|[1-9][\d.]*px)/.test(block)) hits.push(m.index);
         }
       }
