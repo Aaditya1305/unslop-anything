@@ -4387,7 +4387,21 @@ const rules = [
         String.raw`>\s*${stat}\s*<|\bText\(\s*(?:text\s*=\s*)?["']${stat}["']|\b(?:value|stat|metric|count|total|number|figure)\s*:\s*["']${stat}["']`,
         "g",
       );
-      return [...matches(re, code)].map((m) => m.index);
+      const hits = [];
+      for (const m of matches(re, code)) {
+        if (m[0][0] === ">") {
+          const open = code.lastIndexOf("<", m.index);
+          if (
+            open !== -1 &&
+            /^<\s*(?:option|button)(?=[\s/>])/i.test(code.slice(open, m.index + 1)) &&
+            walkTag(code, open + 1) === m.index
+          ) {
+            continue;
+          }
+        }
+        hits.push(m.index);
+      }
+      return hits;
     },
   },
 ];
