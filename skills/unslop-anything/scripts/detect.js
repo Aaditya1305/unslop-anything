@@ -1088,6 +1088,28 @@ function stylesheets(code, stack) {
   }));
 }
 
+// Preserve offsets while making interpolated CSS values fail static value checks.
+function readCssTemplate(code, from, to) {
+  const parts = [];
+  const interpolations = [];
+  let start = from;
+  for (let i = from; i < to; i++) {
+    if (code[i] === "`") {
+      parts.push(code.slice(start, i));
+      return { text: parts.join(""), end: i + 1, interpolations };
+    }
+    if (code[i] === "\\") { i++; continue; }
+    if (!code.startsWith("${", i)) continue;
+    const end = closeIndex(code, i + 1, true);
+    if (end === -1 || end > to) return null;
+    parts.push(code.slice(start, i + 1), code.slice(i + 1, end).replace(/[^\n]/g, " "));
+    interpolations.push([i + 2, end - 1]);
+    start = end;
+    i = end - 1;
+  }
+  return null;
+}
+
 // The element a focus selector styles: `.btn:focus`, `.btn:hover:focus` and
 // `.btn:focus-visible::after` all style `.btn`. With `keepStates` the other
 // states stay, since `.btn:hover:focus-visible` only styles a hovered `.btn`.
@@ -2302,7 +2324,8 @@ const rules = [
           if (small(width) && width === height) hits.push(m.index);
         }
       }
-      if (stack === "css" || stack === "web") {
+      const hasCssTemplates = stack === "js" && code.includes("`") && /\b(?:css|styled)\b/.test(code);
+      if (stack === "css" || stack === "web" || hasCssTemplates) {
         // Plain CSS declarations in one rule or one inline style attribute.
         // Resolve overrides by source order and !important before measuring, so
         // min-/max- prefixes and nested rules cannot supply a dimension or radius.
@@ -2329,22 +2352,22 @@ const rules = [
           if (!p || p.unit === "%") return NaN;
           return px(p.n, p.unit);
         };
-        const scope = (index) => {
-          const open = code.lastIndexOf("{", index);
-          if (open === -1 || code.lastIndexOf("}", index) > open) {
-            const a = code.lastIndexOf("style=", index);
+        const scope = (css, index, seen) => {
+          const open = css.lastIndexOf("{", index);
+          if (open === -1 || css.lastIndexOf("}", index) > open) {
+            const a = css.lastIndexOf("style=", index);
             if (a === -1) return null;
-            const q = code[a + 6];
+            const q = css[a + 6];
             if (q !== '"' && q !== "'") return null;
-            const to = code.indexOf(q, a + 7);
+            const to = css.indexOf(q, a + 7);
             if (to === -1 || to < index) return null;
-            return { text: code.slice(a + 7, to), key: "s" + a };
+            return { text: css.slice(a + 7, to), key: "s" + a };
           }
           const key = "b" + open;
           if (seen.has(key)) return { key };
           let stop = open + 1;
-          while (stop < code.length && code[stop] !== "{" && code[stop] !== "}") stop++;
-          return { text: code.slice(open + 1, stop), key };
+          while (stop < css.length && css[stop] !== "{" && css[stop] !== "}") stop++;
+          return { text: css.slice(open + 1, stop), key };
         };
         const round = (d, w) => {
           if (!d) return false;
@@ -2362,16 +2385,57 @@ const rules = [
             });
           });
         };
-        const seen = new Set();
         const widthRx = new RegExp(`(?:^|[;{"'])\\s*(?<![-\\w])width\\s*:\\s*[^;}]+`, "gi");
-        for (const m of matches(widthRx, code)) {
-          const r = scope(m.index);
-          if (!r || seen.has(r.key)) continue;
-          seen.add(r.key);
-          const w = measure(effective(r.text, "width"));
-          if (!small(w)) continue;
-          if (measure(effective(r.text, "height")) !== w) continue;
-          if (round(effective(r.text, "border-radius"), w)) hits.push(m.index + m[0].search(/width/i));
+        const scanCss = (css, offset) => {
+          const seen = new Set();
+          for (const m of matches(widthRx, css)) {
+            const r = scope(css, m.index, seen);
+            if (!r || seen.has(r.key)) continue;
+            seen.add(r.key);
+            const w = measure(effective(r.text, "width"));
+            if (!small(w)) continue;
+            if (measure(effective(r.text, "height")) !== w) continue;
+            if (round(effective(r.text, "border-radius"), w)) hits.push(offset + m.index + m[0].search(/width/i));
+          }
+        };
+        if (stack === "css" || stack === "web") {
+          scanCss(code, 0);
+        } else {
+          // styled-components and Emotion tagged templates form a CSS rule (issue #621).
+          const templateTag = /(?<![\w$.])(?:css|styled(?:\.[\w$]+|\s*\([^()\n]*\)))(?=[\s<]|$)/;
+          const scanTaggedCss = (from, to, depth) => {
+            const delimiters = /["'`/]/g;
+            delimiters.lastIndex = from;
+            let token;
+            while ((token = delimiters.exec(code)) && token.index < to) {
+              const start = token.index;
+              if (token[0] !== "`") {
+                const lineEnd = code.indexOf("\n", start);
+                const stop = token[0] === "/" || lineEnd === -1 || lineEnd > to ? to : lineEnd;
+                const end = token[0] === "/" && isRegexStart(code, start)
+                  ? skipRegex(code, start)
+                  : skipExpressionLiteral(code, start, stop);
+                if (end > start) delimiters.lastIndex = end;
+                continue;
+              }
+              const template = readCssTemplate(code, start + 1, to);
+              if (!template) break;
+              delimiters.lastIndex = template.end;
+              const prefix = code.slice(Math.max(from, start - 256), start);
+              const tagged = [...matches(templateTag, prefix)].some((m) => {
+                const suffix = prefix.slice(m.index + m[0].length).trimEnd();
+                return !suffix || (suffix.startsWith("<") && !topLevelOnly(suffix).includes(";") &&
+                  skipTypeArguments(suffix, 0) === suffix.length);
+              });
+              if (!tagged) continue;
+              scanCss(`{${template.text}}`, start);
+              // Conditional css fragments are rules of their own. Keep their source offsets.
+              if (depth < 8) {
+                for (const [open, close] of template.interpolations) scanTaggedCss(open, close, depth + 1);
+              }
+            }
+          };
+          scanTaggedCss(0, code.length, 0);
         }
       }
       if (stack === "swift") {
