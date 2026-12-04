@@ -7810,6 +7810,39 @@ test("welcome-back skips a greeting in Kotlin println and Dart log() (issue #640
   assert.deepStrictEqual(lines("log('Welcome back, $name');\nText('Welcome back, $name');\n", "home.dart"), [2]);
 });
 
+test("icon-tile reports a SwiftUI tile drawn as .background(RoundedRectangle(...).fill(...)) (issue #659)", () => {
+  const lines = (src) => scanSource(src, "FeatureRow.swift", { kind: "mobile" })
+    .filter((f) => f.rule === "icon-tile").map((f) => f.line);
+  assert.deepStrictEqual(lines([
+    'Image(systemName: "bolt.fill")',
+    "    .frame(width: 44, height: 44)",
+    "    .background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.12)))",
+    'Image(systemName: "bolt.fill")',
+    "    .frame(width: 44, height: 44)",
+    "    .background(",
+    "        RoundedRectangle(cornerRadius: 10)",
+    "            .fill(.blue.opacity(0.12))",
+    "    )",
+    'Image(systemName: "bolt.fill")',
+    "    .frame(width: 44, height: 44)",
+    "    .background {",
+    "        RoundedRectangle(cornerRadius: 10, style: .continuous)",
+    "            .fill(Color.blue.opacity(0.12))",
+    "    }",
+    'Image(systemName: "bolt.fill").frame(width: 56.0, height: 56.0).background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.125)))',
+  ].join("\n")), [1, 4, 10, 16]);
+  assert.deepStrictEqual(lines([
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background(Circle().fill(Color.blue.opacity(0.12)))',
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background { Capsule().fill(Color.blue.opacity(0.12)) }',
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.5)))',
+    'Image(systemName: "bolt.fill").frame(width: 56.5, height: 56.5).background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.12)))',
+    'Image(systemName: "bolt.fill").frame(width: 80, height: 80).background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.12)))',
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background(RoundedRectangle(cornerRadius: 10).stroke(Color.blue.opacity(0.12)))',
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background(RoundedRectangle(cornerRadius: 10).fill(Color.blue))',
+    'Image(systemName: "bolt.fill").frame(width: 44, height: 44).background(Rectangle().fill(Color.blue.opacity(0.12)))',
+  ].join("\n")), []);
+});
+
 const flutterKeyboardCover = (src, kind = "mobile") => scanSource(src, "lib/screens/login_screen.dart", { kind })
   .filter((f) => f.rule === "keyboard-cover").map((f) => f.line);
 const flutterScreen = (flag, fields, extra = "") => [

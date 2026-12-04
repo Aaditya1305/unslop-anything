@@ -3312,13 +3312,56 @@ const rules = [
         return hits;
       }
       if (stack === "swift") {
+        const isFaintAlpha = (raw) => { const v = Number(raw); return v >= 0.05 && v <= 0.2; };
+        const isFaint = (s) => /\.(?:tertiary|quaternary)\b/.test(s) || [...matches(/\.opacity\s*\(\s*(\d*\.?\d+)\s*\)/, s)].some((x) => isFaintAlpha(x[1]));
+        const hasTileFrame = (arg) => {
+          const fm = /^\s*\(\s*width:\s*(\d+(?:\.\d+)?)\s*,\s*height:\s*(\d+(?:\.\d+)?)\s*\)/.exec(arg);
+          if (!fm) return false;
+          const w = Number(fm[1]), h = Number(fm[2]);
+          return w >= 28 && w <= 56 && h >= 28 && h <= 56;
+        };
+        let spent = 0;
+        // Walk balanced modifiers so multi-line and trailing-closure .background(...) stay in scope (issue #659).
         for (const m of matches(/\bImage\s*\(\s*systemName:/, code)) {
-          const lineEnd = code.indexOf("\n", m.index) === -1 ? code.length : code.indexOf("\n", m.index);
-          const around = code.slice(m.index, lineEnd) + /^(?:\n[ \t]*\.[^\n]*){0,12}/.exec(code.slice(lineEnd))[0];
-          if (!/\.frame\s*\(\s*width:\s*(?:2[89]|[34]\d|5[0-6])(?:\.\d+)?\s*,\s*height:\s*(?:2[89]|[34]\d|5[0-6])(?:\.\d+)?\s*\)/.test(around)) continue;
-          if (!/\.background\s*\([^)\n]*(?:\.opacity\s*\(\s*0?\.(?:0[5-9]|1\d?|20?)\s*\)|\.(?:tertiary|quaternary)\b)/.test(around)) continue;
-          if (!/(?:(?:\.clipShape\s*\(|\bin:)\s*(?:RoundedRectangle\s*\(|\.rect\s*\(\s*cornerRadius:)|\.cornerRadius\s*\()/.test(around)) continue;
-          hits.push(m.index);
+          if (spent > SCAN_BUDGET) break;
+          const window = code.slice(m.index, m.index + 1500);
+          let pos = closeIndex(window, window.indexOf("("));
+          spent += pos < 0 ? window.length : pos;
+          if (pos === -1) continue;
+          let hasFrame = false, hasShape = false;
+          const bgs = [];
+          for (let step = 0; step < 12; step++) {
+            const mod = /^\s*\.(\w+)/.exec(window.slice(pos));
+            if (!mod) break;
+            const argStart = pos + mod[0].length;
+            let end = argStart;
+            for (const open of [/^[ \t]*\(/, /^[ \t]*\{/]) {
+              const hit = open.exec(window.slice(end));
+              if (!hit) continue;
+              end = closeIndex(window, end + hit[0].length - 1);
+              spent += end < 0 ? window.length - argStart : end - argStart;
+              if (end === -1) break;
+            }
+            if (end === -1) break;
+            const arg = window.slice(argStart, end);
+            if (mod[1] === "frame" && hasTileFrame(arg)) hasFrame = true;
+            else if (mod[1] === "cornerRadius" && /^\s*\(/.test(arg)) hasShape = true;
+            else if (mod[1] === "clipShape" && /^\s*\(\s*(?:RoundedRectangle\s*\(|\.rect\s*\(\s*cornerRadius:)/.test(arg)) hasShape = true;
+            else if (mod[1] === "background" && arg) bgs.push(arg);
+            pos = end;
+          }
+          if (!hasFrame || !bgs.length) continue;
+          const isTileBg = (bg) => {
+            for (const rr of matches(/\bRoundedRectangle\s*\(/, bg)) {
+              const rrEnd = closeIndex(bg, rr.index + rr[0].length - 1);
+              const fill = rrEnd !== -1 && /^\s*\.fill\s*\(/.exec(bg.slice(rrEnd));
+              const fillEnd = fill ? closeIndex(bg, rrEnd + fill[0].length - 1) : -1;
+              const postOp = fillEnd !== -1 ? /^\s*\.opacity\s*\(\s*(\d*\.?\d+)\s*\)/.exec(bg.slice(fillEnd)) : null;
+              if (fillEnd !== -1 && (isFaint(bg.slice(rrEnd + fill[0].length - 1, fillEnd)) || (postOp && isFaintAlpha(postOp[1])))) return true;
+            }
+            return isFaint(bg) && (hasShape || /\bin:\s*(?:RoundedRectangle\s*\(|\.rect\s*\(\s*cornerRadius:)/.test(bg));
+          };
+          if (bgs.some(isTileBg)) hits.push(m.index);
         }
         return hits;
       }
