@@ -1513,6 +1513,22 @@ function closeOf(text, open) {
   return end < 0 ? text.length : end;
 }
 
+// `text` with every nested { ... } blanked (newlines kept), so a scan of an
+// object body sees only its top-level keys.
+function topLevelOnly(text) {
+  const parts = [];
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    const end = closeOf(text, i);
+    parts.push(text.slice(from, i), text.slice(i, end).replace(/[^\n]/g, " "));
+    from = end;
+    i = end - 1;
+  }
+  parts.push(text.slice(from));
+  return parts.join("");
+}
+
 function callEnd(text, open, from = open) {
   const end = closeIndex(text, open, true);
   if (end >= 0) return end;
@@ -2143,6 +2159,18 @@ const rules = [
       // size, weight and similar tokens (--font-size-base: 16px) (#477).
       for (const m of matches(/(?<![\w-])--font-(?!family\s*:)(?![\w-]*?\b(?:size|weight|style|leading|line|spacing|scale|variant|stretch)\b[\w-]*\s*:)[\w-]*\s*:\s*(?![\d.])("[^"\n]*"|'[^'\n]*'|[^,;{}"'<>]*)/, code)) add(m[1].replace(/!\s*important\s*$/i, "").replace(/\s+/g, " "), m.index);
       for (const m of matches(/\bfontFamily\s*:\s*\[?\s*(?:"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`)/, code)) add((m[1] ?? m[2] ?? m[3]).split(",")[0], m.index);
+      // Tailwind v3 keeps the families in an object: fontFamily: { sans: ["Inter",
+      // ...defaultTheme.fontFamily.sans] }. The first family of each top-level key
+      // counts, as --font-sans does in v4. A nested { fontFeatureSettings } is
+      // not a key of its own (#564). The key may be quoted: "fontFamily": { ... }.
+      let objectEnd = 0;
+      for (const m of matches(/(?<![\w$])(["']?)fontFamily\1\s*:\s*\{/, code)) {
+        if (m.index < objectEnd) continue;
+        const open = m.index + m[0].length - 1;
+        objectEnd = closeOf(code, open);
+        const body = topLevelOnly(code.slice(open + 1, objectEnd - 1));
+        for (const k of body.matchAll(/(?<![\w$.-])(["']?)[\w$-]+\1\s*:\s*(?:\[\s*)*(?:"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`)/g)) add((k[2] ?? k[3] ?? k[4]).split(",")[0], open + 1 + k.index);
+      }
       return inter.length && !others.size ? [Math.min(...inter)] : [];
     },
   },
