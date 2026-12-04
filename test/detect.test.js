@@ -1329,6 +1329,69 @@ test("gradient-text flags text brushes only, not gradient backgrounds (issue #66
   assert.deepStrictEqual(scanSource(copied, "a.kt").map((f) => f.rule), ["gradient-text"]);
 });
 
+test("gradient-text detects JavaScript background clip properties (issue #576)", () => {
+  const flagged = [
+    '<Typography sx={{ WebkitBackgroundClip: "text" }}>Ship faster</Typography>\n',
+    "<h1 style={{ backgroundClip: \"text\" }}>Ship faster</h1>\n",
+    "<h1 style={{ backgroundClip: 'text' }}>Ship faster</h1>\n",
+    "<h1 style={{ backgroundClip: `text` }}>Ship faster</h1>\n",
+    '<Typography sx={{ "WebkitBackgroundClip": "text" }}>Ship faster</Typography>\n',
+    '<Typography sx={{ "-webkit-background-clip": "text" }}>Ship faster</Typography>\n',
+    '<Typography sx={{ "backgroundClip": "text" }}>Ship faster</Typography>\n',
+    '<h1 style={{ note: \'backgroundClip: "text",\', backgroundClip: "text" }} />\n',
+    '<h1 css={{ WebkitBackgroundClip: "text" }}>Ship faster</h1>\n',
+    'const Title = styled.h1({ "-webkit-background-clip": "text" });\n',
+    'const heroTitle = { backgroundClip: "text", color: "transparent" };\n',
+    '<Box sx={{ "& .title": { backgroundClip: "text" } }} />\n',
+  ];
+
+  for (const source of flagged) {
+    assert.deepStrictEqual(
+      scanSource(source, "Hero.tsx").filter((f) => f.rule === "gradient-text").map((f) => f.rule),
+      ["gradient-text"],
+      source,
+    );
+  }
+
+  const quiet = [
+    '<h1 style={{ backgroundClip: "padding-box" }}>Title</h1>\n',
+    '<h1 style={{ backgroundClip: "border-box" }}>Title</h1>\n',
+    '<h1 style={{ textBackgroundClip: "text" }}>Title</h1>\n',
+    '<h1 style={{ backgroundClip: "text something" }} />\n',
+    'const textBackgroundClip = "text";\n',
+  ];
+
+  for (const source of quiet) {
+    assert.deepStrictEqual(
+      scanSource(source, "Hero.tsx").filter((f) => f.rule === "gradient-text"),
+      [],
+      source,
+    );
+  }
+
+  // A JSX-looking sequence in a JavaScript string must not hide real JSX.
+  const afterString = 'const hint = "<X {";\nconst Hero = () => <h1 style={{ backgroundClip: \'text\' }} />;\n';
+  assert.deepStrictEqual(
+    scanSource(afterString, "Hero.tsx").filter((f) => f.rule === "gradient-text").map((f) => f.line),
+    [2],
+  );
+
+  // Report the property's line, not the opening JSX tag's line.
+  const multiline = '<h1 style={{\n  color: "red",\n  backgroundClip: "text",\n}} />\n';
+  assert.deepStrictEqual(
+    scanSource(multiline, "Hero.tsx").filter((f) => f.rule === "gradient-text").map((f) => f.line),
+    [3],
+  );
+});
+
+test("gradient-text bounds scanning of unterminated JSX tag candidates", () => {
+  const source = "<X ".repeat(30_000);
+  assert.deepStrictEqual(
+    scanSource(source, "Hero.tsx").filter((f) => f.rule === "gradient-text"),
+    [],
+  );
+});
+
 test("gradient-text flags Flutter text painted with a gradient shader (issue #147)", () => {
   const lines = (src) => scanSource(src, "title.dart").filter((f) => f.rule === "gradient-text").map((f) => f.line);
   const title = "Text('Welcome', style: TextStyle(foreground: Paint()..shader = const LinearGradient(colors: [Color(0xFF0EA5E9), Color(0xFF22C55E)]).createShader(bounds)))\n";
