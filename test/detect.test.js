@@ -7831,6 +7831,19 @@ test("welcome-back skips a greeting in Kotlin println and Dart log() (issue #640
   assert.deepStrictEqual(lines("log('Welcome back, $name');\nText('Welcome back, $name');\n", "home.dart"), [2]);
 });
 
+test("buzzword-copy skips camelCase identifiers and Supercharger (issue #665)", () => {
+  const lines = (src, file) => scanSource(src, file, { kind: "web" })
+    .filter((f) => f.rule === "buzzword-copy").map((f) => f.line);
+  assert.deepStrictEqual(lines(
+    'const superchargedMode = true;\nsuperchargeImage();\nfunction revolutionizeQueue() {}\n<RevolutionizedBadge />\n<Text>Find a Supercharger near you</Text>\n<Text>Superchargers</Text>\n',
+    "Settings.tsx",
+  ), []);
+  assert.deepStrictEqual(lines(
+    '<p>Supercharge your workflow.</p>\n<p>Supercharges, supercharged, supercharging.</p>\n<p>Revolutionize, revolutionise, revolutionizes, revolutionized, revolutionizing.</p>\n',
+    "Hero.tsx",
+  ), [1, 2, 3]);
+});
+
 test("sparkle-icon catches Phosphor Vue PhSparkle and web font ph-sparkle (issue #664)", () => {
   const lines = (src, file) => scanSource(src, file, { kind: "web" })
     .filter((f) => f.rule === "sparkle-icon").map((f) => f.line);
