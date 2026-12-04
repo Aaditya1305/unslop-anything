@@ -349,17 +349,9 @@ function blankComments(text, stack) {
       i = skipRegex(text, i);
       continue;
     }
-    if (stack === "swift" && c === '"') {
-      // Swift raw strings use #"..."# (or more hashes). Quotes and // inside
-      // them are literal text, not delimiters or comments.
-      let hashes = 0;
-      while (text[i - 1 - hashes] === "#") hashes++;
-      if (hashes > 0) {
-        const closing = (text.startsWith('"""', i) ? '"""' : '"') + "#".repeat(hashes);
-        const end = text.indexOf(closing, i + 1);
-        i = end === -1 ? text.length : end + closing.length;
-        continue;
-      }
+    if (stack === "swift" && c === '"' && text[i - 1] === "#") {
+      i = skipSwiftRawString(text, i);
+      continue;
     }
     if ((c === '"' && TRIPLE_QUOTE_STACKS.has(stack) && text.startsWith('"""', i)) || (c === "'" && stack === "dart" && text.startsWith("'''", i))) {
       i = skipTripleQuoted(text, i, stack === "kotlin" || (stack === "dart" && dartRawQuote(text, i)));
@@ -438,6 +430,20 @@ function skipTripleQuoted(text, i, raw) {
   for (let k = i + 3; k < text.length; k++) {
     if (!raw && text[k] === "\\") k++;
     else if (text.startsWith(closer, k)) return k + 3;
+  }
+  return text.length;
+}
+
+// Swift raw strings use #"..."# (or more hashes), including multiline forms.
+function skipSwiftRawString(text, i) {
+  let hashes = 1;
+  while (text[i - 1 - hashes] === "#") hashes++;
+  const quote = text.startsWith('"""', i) ? '"""' : '"';
+  const marker = "#".repeat(hashes);
+  const closing = quote + marker;
+  for (let k = i + quote.length; k < text.length; k++) {
+    if (text.startsWith(closing, k)) return k + closing.length;
+    if (text[k] === "\\" && text.startsWith(marker, k + 1)) k += marker.length + 1;
   }
   return text.length;
 }
@@ -1487,7 +1493,7 @@ function hasGradientBindingAt(code, variable, index) {
 // Match messages inside log calls or error constructors still open at `index`.
 // Issue #473: a returned or rejected Error can carry an internal message too. Issue #457: Kotlin throw has no "new"; Timber is Android's logger.
 // A closed call leaves any following UI copy visible to the rule.
-function insideLogCall(code, index) {
+function insideLogCall(code, index, stack) {
   const lineStart = code.lastIndexOf("\n", index) + 1;
   let start = lineStart;
   for (let lines = 0; lines < 20 && start > 0; lines++) start = code.lastIndexOf("\n", start - 2) + 1;
@@ -1495,12 +1501,20 @@ function insideLogCall(code, index) {
   const calls = /(?:\b(?:console|logger|log|Log|Timber)\.\w+|\b(?:print|debugPrint|NSLog)|throw\s+(?:new\s+)?[\w$]+(?:\.[\w$]+)*|\bnew\s+[\w$]*Error)\s*$/;
   const open = [];
   let quote = null;
+  let escapes = true;
   for (let i = start; i < index; i++) {
     const c = code[i];
     if (quote) {
-      if (c === "\\") i++;
+      if (escapes && c === "\\") i++;
       else if (c === quote || (c === "\n" && quote !== "`")) quote = null;
-    } else if ((c === '"' || c === "'" || c === "`") && !proseApostrophe(code, i)) quote = c;
+    } else if (stack === "swift" && c === '"' && code[i - 1] === "#") {
+      i = skipSwiftRawString(code, i) - 1;
+    } else if ((c === '"' && TRIPLE_QUOTE_STACKS.has(stack) && code.startsWith('"""', i)) || (c === "'" && stack === "dart" && code.startsWith("'''", i))) {
+      i = skipTripleQuoted(code, i, stack === "kotlin" || (stack === "dart" && dartRawQuote(code, i))) - 1;
+    } else if ((c === '"' || c === "'" || c === "`") && !proseApostrophe(code, i)) {
+      quote = c;
+      escapes = stack !== "dart" || !dartRawQuote(code, i);
+    }
     else if (c === "/" && isRegexStart(code, i)) i = skipRegex(code, i) - 1;
     else if (c === "(") open.push(calls.test(code.slice(Math.max(start, i - 60), i)));
     else if (c === ")") open.pop();
@@ -2619,7 +2633,7 @@ const rules = [
     stacks: ["swift", "kotlin", "dart", "js", "web", "xml"],
     message: "Emoji in interface text, often standing in for an icon.",
     fix: "Use the platform icon set (SF Symbols, Material Symbols) with an accessibility label, or drop it.",
-    find({ code }) {
+    find({ code, stack }) {
       // Only emoji sitting beside a word, as in "🚀 Fast" or "Video 📺". Emoji
       // pickers, reactions and user content are left alone.
       // A number or an interpolated value counts as the label too when a word
@@ -2633,8 +2647,10 @@ const rules = [
       const hits = [];
       for (const m of matches(re, code)) {
         if ((m[1] || m[2]) === "✨") continue; // reported by sparkle-icon
+        // Native and multiline log messages are not visible copy (issue #636).
+        if (insideLogCall(code, m.index, stack)) continue;
         const lineStart = code.lastIndexOf("\n", m.index) + 1;
-        if (/\b(?:console|logger|log|Timber)\.\w+\s*\(|new Response\s*\(|throw\s+(?:new\s+)?[\w$]+(?:\.[\w$]+)*\s*\(/.test(code.slice(lineStart, m.index))) continue;
+        if (/new Response\s*\(/.test(code.slice(lineStart, m.index))) continue;
         hits.push(m.index);
       }
       return hits;
