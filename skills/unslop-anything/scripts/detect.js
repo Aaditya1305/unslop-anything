@@ -2657,6 +2657,45 @@ const rules = [
           // Issue #459: italic and monospaced system fonts take a fixed size too.
           for (const m of matches(/UIFont\.(?:systemFont|boldSystemFont|italicSystemFont|monospacedSystemFont|monospacedDigitSystemFont)\(\s*ofSize:|UIFont\(\s*name:/, code)) hits.push(m.index);
         }
+        // Issue #579: SwiftUI pin/cap of Dynamic Type at the default size or below.
+        // `.dynamicTypeSize(.large)` pins; `...DynamicTypeSize.large` caps like maxScaleFactor: 1.0.
+        // A cap above `.large` (e.g. accessibility2) still lets text grow and stays quiet.
+        const DYN_RANK = {
+          xSmall: 0, small: 1, medium: 2, large: 3,
+          xLarge: 4, xxLarge: 5, xxxLarge: 6,
+          accessibility1: 7, accessibility2: 8, accessibility3: 9,
+          accessibility4: 10, accessibility5: 11,
+        };
+        const dynSize = "(?:DynamicTypeSize\\s*\\.\\s*|\\.)(xSmall|small|medium|large|xLarge|xxLarge|xxxLarge|accessibility[1-5])\\b";
+        const previews = [];
+        const preview = /#Preview\b[^{\n]{0,200}\{|:\s*PreviewProvider\b[^{\n]{0,200}\{/g;
+        for (let p; (p = preview.exec(code)); ) {
+          const end = closeOf(code, p.index + p[0].length - 1);
+          previews.push([p.index, end]);
+          preview.lastIndex = end;
+        }
+        const inPreview = (i) => previews.some(([a, b]) => i > a && i < b);
+        for (const m of matches(/\.dynamicTypeSize\s*\(([^()\n]{0,200})\)/, code)) {
+          if (inPreview(m.index)) continue;
+          const args = m[1].trim();
+          const rangeOp = /\.\.\.|\.\.</.exec(args);
+          if (!rangeOp) {
+            if (new RegExp(`^${dynSize}$`).test(args)) hits.push(m.index);
+            continue;
+          }
+          const after = args.slice(rangeOp.index + rangeOp[0].length).trim();
+          const upper = new RegExp(`^${dynSize}$`).exec(after);
+          if (!upper) continue; // `Lower...` with no upper still allows growth.
+          const rank = DYN_RANK[upper[1]];
+          const effective = rangeOp[0] === "..<" ? rank - 1 : rank;
+          if (effective <= DYN_RANK.large) hits.push(m.index);
+        }
+        // Older spellings of the same pin: `.environment(\.sizeCategory, .large)` and
+        // `.environment(\.dynamicTypeSize, .large)`.
+        for (const m of matches(
+          /\.environment\s*\(\s*\\\.sizeCategory\s*,\s*(?:ContentSizeCategory\s*\.\s*|\.)(?:extraSmall|small|medium|large|extraLarge|extraExtraLarge|extraExtraExtraLarge|accessibilityMedium|accessibilityLarge|accessibilityExtraLarge|accessibilityExtraExtraLarge|accessibilityExtraExtraExtraLarge)\s*\)|\.environment\s*\(\s*\\\.dynamicTypeSize\s*,\s*(?:DynamicTypeSize\s*\.\s*|\.)(?:xSmall|small|medium|large|xLarge|xxLarge|xxxLarge|accessibility[1-5])\s*\)/,
+          code,
+        )) if (!inPreview(m.index)) hits.push(m.index);
         return hits;
       }
       const re = {
