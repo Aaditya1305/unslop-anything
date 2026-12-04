@@ -3855,16 +3855,27 @@ const rules = [
       }
       const hits = [];
       const budget = { spent: 0 };
+      // Include Angular ARIA bindings (issue #638) and label props on UI components.
+      const labelAttr = /(?:(?:v-bind:|:)?aria-label(?:ledby)?|\[attr\.aria-label(?:ledby)?\]|(label))\s*=/y;
       // shadcn/ui's <Input> and <Textarea> render a bare <input>/<textarea> (issue #495).
       for (const m of matches(/<(?:input|textarea|Input|Textarea)(?=[\s/>])/, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index, budget);
         const tag = code.slice(m.index, end === -1 ? undefined : end);
         if (!/[\s:]placeholder\s*=/.test(tag)) continue;
-        if (/[\s:]aria-label\s*=|[\s:]aria-labelledby\s*=/.test(tag)) continue;
-        // HeroUI and Mantine inputs render their own label from a label prop.
-        // Quoted values are blanked first, so placeholder="label=value" is not a label prop.
-        if (/^<[IT]/.test(tag) && /\slabel\s*=/.test(tag.replace(/"[^"]*"|'[^']*'/g, '""'))) continue;
+        const component = /^<[IT]/.test(tag);
+        let labelled = false;
+        let previous = "";
+        walkTag(tag, m[0].length, (i, quote) => {
+          if (labelled || /\s/.test(tag[i])) return;
+          const afterEquals = previous === "=";
+          previous = tag[i];
+          if (quote || afterEquals || !/\s/.test(tag[i - 1])) return;
+          labelAttr.lastIndex = i;
+          const attr = labelAttr.exec(tag);
+          if (attr && (!attr[1] || component)) labelled = true;
+        });
+        if (labelled) continue;
         const type = /[\s:]type\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*"([^"]*)"\s*\}|\{\s*'([^']*)'\s*\})/.exec(tag);
         const typeVal = (type?.[1] ?? type?.[2] ?? type?.[3] ?? type?.[4] ?? "").toLowerCase();
         // Hidden and submit inputs need no label; a search input with
