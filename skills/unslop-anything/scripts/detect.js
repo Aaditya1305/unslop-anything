@@ -2908,7 +2908,7 @@ const rules = [
     id: "back-gesture",
     family: "native-fit",
     severity: "noticeable",
-    stacks: ["swift", "js", "kotlin", "dart", "xml"],
+    stacks: ["swift", "js", "kotlin", "dart", "xml", "web"],
     message: "System back gesture disabled, hidden, or handled the deprecated way.",
     fix: "Keep edge-swipe back on iOS and predictive back on Android. Guard only real data loss (PopScope, OnBackPressedCallback, usePreventRemove) and say why.",
     find({ code, stack }) {
@@ -2917,12 +2917,24 @@ const rules = [
         // Issue #517: UIKit also hides the Back button through navigationItem.
         // Issue #569: fullScreenGestureEnabled defaults to false; only gestureEnabled: false turns swipe back off.
         swift: /interactivePopGestureRecognizer[?!]?\.isEnabled\s*=\s*false\b|\.navigationBarBackButtonHidden\(\s*(?:true)?\s*\)|(?:\bnavigationItem\s*\.\s*|(?<![\w.]))(?:hidesBackButton\s*=\s*true\b|setHidesBackButton\(\s*true\s*,)/,
-        js: /\bgestureEnabled\s*[:=]\s*\{?\s*false/,
+        // Issue #639: Ionic turns iOS swipe back off app-wide with swipeBackEnabled.
+        js: /\bgestureEnabled\s*[:=]\s*\{?\s*false|\bswipeBackEnabled\s*:\s*false\b/,
         kotlin: /override\s+fun\s+onBackPressed\s*\(/,
         dart: /\bWillPopScope\s*\(/,
         xml: /android:enableOnBackInvokedCallback="false"/,
+        web: /\bswipeBackEnabled\s*:\s*false\b/,
       }[stack];
-      return [...matches(re, code)].map((m) => m.index);
+      const hits = [...matches(re, code)].map((m) => m.index);
+      // Issue #639: per outlet, swipeGesture false in JSX, Angular (also inline templates in .ts)
+      // and Vue/HTML. Only on Ionic's router outlet and nav; other components may share the name.
+      if (stack === "js" || stack === "web") {
+        const attribute = /(?<![\w-])(?:swipeGesture\s*=\s*\{\s*false\s*\}|\[swipeGesture\]\s*=\s*["']\s*false\s*["']|(?::|v-bind:)?swipe-gesture\s*=\s*["']\s*false\s*["'])/;
+        for (const m of matches(attribute, code)) {
+          if (/^(?:ion-router-outlet|ion-nav|IonRouterOutlet|IonNav)$/.test(ownerTagName(code, m.index) ?? "")) hits.push(m.index);
+        }
+        hits.sort((a, b) => a - b);
+      }
+      return hits;
     },
   },
   {

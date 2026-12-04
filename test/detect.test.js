@@ -7480,6 +7480,72 @@ test("clickable-div leaves Alpine's @click.outside and @click.away alone (issue 
   }
 });
 
+test("back-gesture reports Ionic's swipeBackEnabled: false and swipeGesture false (issue #639)", () => {
+  const lines = (src, file) => scanSource(src, file, { kind: "mobile" })
+    .filter((f) => f.rule === "back-gesture").map((f) => f.line);
+  assert.deepStrictEqual(lines([
+    "setupIonicReact({ swipeBackEnabled: false });",
+    "setupIonicReact({ swipeBackEnabled: true });",
+    "<IonRouterOutlet swipeGesture={false}>",
+    "<IonRouterOutlet swipeGesture={true}>",
+    "<IonRouterOutlet swipeGesture={canSwipe}>",
+  ].join("\n"), "App.tsx"), [1, 3]);
+  assert.deepStrictEqual(lines("app.use(IonicVue, { swipeBackEnabled: false });\n", "main.ts"), [1]);
+  assert.deepStrictEqual(lines("IonicModule.forRoot({ swipeBackEnabled: false })\n", "app.module.js"), [1]);
+  assert.deepStrictEqual(lines([
+    "<ion-app>",
+    '  <ion-router-outlet [swipeGesture]="false"></ion-router-outlet>',
+    '  <ion-router-outlet [swipeGesture]="canSwipe"></ion-router-outlet>',
+    "</ion-app>",
+  ].join("\n"), "app.component.html"), [2]);
+  assert.deepStrictEqual(lines([
+    "<template>",
+    '  <ion-router-outlet :swipe-gesture="false" />',
+    '  <ion-nav swipe-gesture="false"></ion-nav>',
+    '  <ion-router-outlet :swipe-gesture="canSwipe" />',
+    "</template>",
+  ].join("\n"), "App.vue"), [2, 3]);
+  assert.deepStrictEqual(lines('<template>\n  <div :gesture-enabled="false">Home</div>\n</template>\n', "Home.vue"), []);
+  assert.deepStrictEqual(lines('<ion-nav swipe-gesture="false"></ion-nav>\n', "index.html"), [1]);
+});
+
+test("back-gesture reports swipeGesture only on Ionic outlets and navs, also in inline Angular templates (issue #639)", () => {
+  const lines = (src, file) => scanSource(src, file, { kind: "mobile" })
+    .filter((f) => f.rule === "back-gesture").map((f) => f.line);
+  assert.deepStrictEqual(lines([
+    "@Component({",
+    "  selector: 'app-root',",
+    '  template: `<ion-app><ion-router-outlet [swipeGesture]="false"></ion-router-outlet></ion-app>`,',
+    "})",
+    "@Component({",
+    '  template: `<custom-carousel [swipeGesture]="false"></custom-carousel>`,',
+    "})",
+  ].join("\n"), "app.component.ts"), [3]);
+  assert.deepStrictEqual(lines([
+    "<IonNav swipeGesture={false} root={Home} />",
+    "<Carousel swipeGesture={false} />",
+    "<IonRouterOutlet",
+    '  id="main"',
+    "  onIonRouteDidChange={() => track()}",
+    "  swipeGesture={false}",
+    ">",
+    '<IonRouterOutlet title={count > 0 ? "Many" : "One"} swipeGesture={false} />',
+    "<IonRouterOutlet animated={a < b} swipeGesture={false} />",
+  ].join("\n"), "App.tsx"), [1, 6, 8, 9]);
+  assert.deepStrictEqual(lines([
+    '<ion-nav-carousel swipe-gesture="false"></ion-nav-carousel>',
+    '<ion-nav-link [swipeGesture]="false"></ion-nav-link>',
+    '<ion-router-outlet title="a > b" swipe-gesture="false"></ion-router-outlet>',
+  ].join("\n"), "index.html"), [3]);
+  assert.deepStrictEqual(lines([
+    "<template>",
+    '  <custom-carousel swipe-gesture="false" />',
+    '  <IonRouterOutlet :swipe-gesture="false" />',
+    '  <ion-nav swipe-gesture="false"></ion-nav> <p swipe-gesture="false"></p>',
+    "</template>",
+  ].join("\n"), "Home.vue"), [3, 4]);
+});
+
 test("oops-error skips println, Swift fatalError and its kin, Kotlin error() and Dart log() (issue #640)", () => {
   const lines = (src, file, kind = "mobile") => scanSource(src, file, { kind })
     .filter((f) => f.rule === "oops-error").map((f) => f.line);
