@@ -7239,6 +7239,30 @@ test("invented-stat reads android:text in Android layout XML, not preview text o
   assert.deepStrictEqual(lines('<resources>\n    <string name="uptime">98%</string>\n</resources>\n', "res/values/strings.xml"), []);
 });
 
+test("focus-removed flags outline: none inside a :focus-visible rule (issue #618)", () => {
+  const lines = (src, file = "a.css") =>
+    scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "focus-removed").map((f) => f.line);
+  // Flagged: removing the outline directly in a :focus-visible rule with no replacement.
+  assert.deepStrictEqual(lines("button:focus-visible { outline: none; }\n"), [1]);
+  assert.deepStrictEqual(lines("*:focus-visible { outline: none; }\n"), [1]);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: 0; }\n"), [1]);
+  // A :focus-visible rule that only removes the outline must not enter visibleFor and hide another removal.
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; }\n.btn:focus { outline: none; }\n"), [1, 2]);
+  assert.deepStrictEqual(lines("*:focus-visible { outline: none; }\n.card:focus { outline: none; }\n"), [1, 2]);
+  // A compound negation like :not(.disabled:focus-visible) still matches keyboard-focused enabled buttons.
+  assert.deepStrictEqual(lines(".btn:focus:not(.disabled:focus-visible) { outline: none; }\n"), [1]);
+  // Quiet: :not(:focus-visible), a ring in the same rule, longhand restoration, or a separate :focus-visible rule that draws an outline.
+  assert.deepStrictEqual(lines(".btn:focus:not(:focus-visible) { outline: none; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; box-shadow: 0 0 0 2px blue; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; outline-style: solid; outline-width: 2px; outline-color: blue; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; }\n.btn:focus-visible { outline: 2px solid; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus { outline: 0; outline-style: solid; }\n"), [1]);
+  assert.deepStrictEqual(lines(".btn:focus { outline-width: 0; outline-style: solid; }\n"), [1]);
+  assert.deepStrictEqual(lines(".btn:focus { outline: 0; outline-style: solid; outline-width: 2px; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; outline-style: solid; outline-color: transparent; outline-color: blue; }\n"), []);
+  assert.deepStrictEqual(lines(".btn:focus-visible { outline: none; outline-style: solid; outline-color: blue; outline-color: transparent; }\n"), [1]);
+});
+
 test("tracked-caps-label reads quoted attribute values in table header selectors (issue #626)", () => {
   const lines = (selector) =>
     scanSource(`${selector} {\n  text-transform: uppercase;\n  letter-spacing: 0.1em;\n}\n`, "a.css")
