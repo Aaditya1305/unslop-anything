@@ -1620,8 +1620,9 @@ function topLevelOnly(text) {
   return parts.join("");
 }
 
-function callEnd(text, open, from = open) {
+function callEnd(text, open, from = open, budget) {
   const end = closeIndex(text, open, true);
+  if (budget) budget.spent += (end >= 0 ? end : text.length) - open;
   if (end >= 0) return end;
   const eol = text.indexOf("\n", from);
   return eol < 0 ? text.length : eol;
@@ -3470,8 +3471,22 @@ const rules = [
       // motion-reduce: variant in the same class string. animate-spin is
       // a spinner and animate-none turns motion off, so neither counts;
       // skeleton pulses are loading states, like decorative-pulse.
+      // The variant may sit in another string of the same cn(...) call, the
+      // outermost one (#655). The calls are found once for all strings.
+      const calls = [];
+      const budget = { spent: 0 };
+      for (const c of matches(/\b(?:cn|cx|clsx|classnames|classNames|twMerge|twJoin)\s*\(/, code)) {
+        if (calls.length && c.index < calls[calls.length - 1][1]) continue;
+        if (budget.spent > SCAN_BUDGET) break;
+        const open = c.index + c[0].length - 1;
+        calls.push([open, callEnd(code, open, open, budget)]);
+      }
+      let next = 0;
       for (const m of matches(/["'`][^"'`\n]*\banimate-(?:(?!spin\b)(?!none\b)[\w-]+|\[[^\s"'`\]]+\])[^"'`\n]*["'`]/, code)) {
-        if (/\bmotion-(?:safe|reduce):/.test(m[0])) continue;
+        while (next < calls.length && calls[next][1] <= m.index) next++;
+        const call = next < calls.length && calls[next][0] < m.index ? calls[next] : null;
+        if (call && call[2] === undefined) call[2] = /\bmotion-(?:safe|reduce):/.test(code.slice(call[0], call[1]));
+        if (call ? call[2] : /\bmotion-(?:safe|reduce):/.test(m[0])) continue;
         if (isSkeletonPulse(code, m, file)) continue;
         hits.push(m.index);
         break;
