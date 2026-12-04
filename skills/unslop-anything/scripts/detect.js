@@ -979,27 +979,108 @@ function containingTagName(text, index) {
   return owner;
 }
 
-// The opening tags of the elements still open at `index`, innermost last.
-// Void elements never contain content, and self-closing tags do not either.
-function enclosingElementTags(text, index) {
+// Returns a function that gives the innermost element still open at
+// `index` as { name, tag, parent }, or null when none is: `tag` is the
+// opening tag and `parent` the element around it. Entries are never
+// changed and nothing is copied per call, so the same entry comes back for
+// every position it encloses and callers may keep what they work out about
+// a tag, or about a tag and the ones around it, on it.
+// Void elements never contain content, and
+// self-closing tags do not either. A tag whose ">" is at or after `index`
+// does not count, since `index` is then inside the tag itself.
+// Positions usually come in increasing order (the matches of one rule), so
+// the open elements are carried forward from one call to the next instead
+// of being rebuilt from the start of the file every time (#617). Only the
+// tags after one that `index` sits inside are read again. The walk a closing
+// tag makes up the open elements counts toward the budget too. Past
+// SCAN_BUDGET, the tags read so far are returned.
+function enclosingElementTracker(text) {
   const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
-  const stack = [];
   const tagRe = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])/g;
-  let m;
-  while ((m = tagRe.exec(text)) && m.index < index) {
+  let stack = null;
+  let next = null;
+  let done = false;
+  let last = 0;
+  let spent = 0;
+  // The ">" of the opening tag at match m (-1 when nothing closes it),
+  // memoized on the match so it is read once.
+  const opening = (m) => {
+    if (m.end === undefined) {
+      const from = m.index + m[0].length;
+      m.end = tagEnd(text, from);
+      spent += (m.end === -1 ? text.length : m.end) - from;
+    }
+    return m.end;
+  };
+  // The innermost open element after the tag at match m, given `top`
+  // before it, or undefined when the tag's ">" is not before `index`.
+  const apply = (top, m, index) => {
     const name = m[2];
     if (m[1] === "/") {
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i].name === name) { stack.length = i; break; }
+      for (let entry = top; entry; entry = entry.parent) {
+        spent++;
+        if (entry.name === name) return entry.parent;
       }
-      continue;
+      return top;
     }
-    const end = tagEnd(text, m.index + m[0].length);
-    if (end === -1 || end >= index || voids.has(name.toLowerCase())) continue;
-    if (/\/\s*$/.test(text.slice(m.index + m[0].length, end))) continue;
-    stack.push({ name, tag: text.slice(m.index, end + 1) });
+    const end = opening(m);
+    if (end !== -1 && end >= index) return undefined;
+    if (end === -1 || voids.has(name.toLowerCase())) return top;
+    if (/\/\s*$/.test(text.slice(m.index + m[0].length, end))) return top;
+    return { name, tag: text.slice(m.index, end + 1), parent: top };
+  };
+  return (index) => {
+    if (index < last) {
+      stack = null;
+      next = null;
+      done = false;
+      tagRe.lastIndex = 0;
+    }
+    last = index;
+    // Settle every tag before index whose ">" is also before it: later
+    // positions read it the same way.
+    while (spent <= SCAN_BUDGET) {
+      // exec starts over from 0 after a failed search, so remember it.
+      if (!next && !done) {
+        next = tagRe.exec(text);
+        done = !next;
+      }
+      if (!next || next.index >= index) break;
+      const top = apply(stack, next, index);
+      if (top === undefined) break;
+      stack = top;
+      next = null;
+    }
+    if (!next || next.index >= index || spent > SCAN_BUDGET) return stack;
+    // index is inside the tag at `next`: read the rest up to index without
+    // settling it, since a later position may be past that tag's ">".
+    let open = stack;
+    const rest = new RegExp(tagRe.source, "g");
+    rest.lastIndex = next.index + 1;
+    spent += index - next.index;
+    let m;
+    while (spent <= SCAN_BUDGET && (m = rest.exec(text)) && m.index < index) {
+      const top = apply(open, m, index);
+      if (top !== undefined) open = top;
+    }
+    return open;
+  };
+}
+
+// True when the element `entry` (from enclosingElementTracker) or one
+// around it is a rating input. The answer is kept on each entry, so a tag
+// is read once and the elements around it are not walked again for the
+// next position inside them (#617).
+function insideRatingInput(entry) {
+  const path = [];
+  let e = entry;
+  for (; e && e.ratingInside === undefined; e = e.parent) path.push(e);
+  let inside = e ? e.ratingInside : false;
+  for (let i = path.length - 1; i >= 0; i--) {
+    inside = inside || isRatingInputTag(path[i].tag);
+    path[i].ratingInside = inside;
   }
-  return stack.map((entry) => entry.tag);
+  return inside;
 }
 
 // True when an opening tag's own attributes mark it as a rating input
@@ -1021,31 +1102,56 @@ function isRatingInputTag(tag) {
 // between it and the run, and its closing quote on the same line after
 // it. Of the quote kinds that fit, the one opening nearest the run wins
 // (a line can hold an earlier string of another kind).
-function stringLiteralAround(code, start, end) {
-  let best = null;
-  for (const q of ['"', "'", "`"]) {
-    const open = code.lastIndexOf(q, start - 1);
-    if (open === -1 || code.slice(open + 1, start).includes("\n")) continue;
-    let escaped = false;
-    let closed = false;
-    for (let i = open + 1; i < start; i++) {
-      if (escaped) { escaped = false; continue; }
-      if (code[i] === "\\") { escaped = true; continue; }
-      if (code[i] === q) { closed = true; break; }
+// Returns a function of (start, end) for one file. Runs usually come in
+// increasing order, so the last quote and newline before a run are carried
+// forward, and the closing quote found for one run is reused for the next
+// run on the same line, instead of walking the line, or the whole file, for
+// every run (#617).
+function stringLiteralFinder(code) {
+  const quotes = ['"', "'", "`"];
+  let cursor = 0;
+  let lastNewline = -1;
+  const lastQuote = { '"': -1, "'": -1, "`": -1 };
+  // Per quote kind: the scan from `from` stopped at `stop`, the first
+  // newline or unescaped quote of that kind (or the end of the file).
+  const ahead = {};
+  return (start, end) => {
+    if (start < cursor) {
+      cursor = 0;
+      lastNewline = -1;
+      for (const q of quotes) { lastQuote[q] = -1; ahead[q] = null; }
     }
-    if (closed) continue;
-    let close = -1;
-    escaped = false;
-    for (let i = end; i < code.length; i++) {
-      if (code[i] === "\n") break;
-      if (escaped) { escaped = false; continue; }
-      if (code[i] === "\\") { escaped = true; continue; }
-      if (code[i] === q) { close = i; break; }
+    for (; cursor < start; cursor++) {
+      const c = code[cursor];
+      if (c === "\n") lastNewline = cursor;
+      else if (c === '"' || c === "'" || c === "`") lastQuote[c] = cursor;
     }
-    if (close === -1) continue;
-    if (!best || open > best.open) best = { open, close };
-  }
-  return best;
+    let best = null;
+    for (const q of quotes) {
+      // The nearest quote before the run, so no other quote of its kind
+      // sits between it and the run.
+      const open = lastQuote[q];
+      if (open === -1 || lastNewline > open) continue;
+      // A scan that started earlier on the line passes through `end` in the
+      // same state, since the character before `end` is a star, not a
+      // backslash, so its stop is also this run's stop.
+      let a = ahead[q];
+      if (!a || end < a.from || end > a.stop || code[end - 1] === "\\") {
+        let stop = end;
+        let escaped = false;
+        for (; stop < code.length; stop++) {
+          if (code[stop] === "\n") break;
+          if (escaped) { escaped = false; continue; }
+          if (code[stop] === "\\") { escaped = true; continue; }
+          if (code[stop] === q) break;
+        }
+        a = ahead[q] = { from: end, stop };
+      }
+      if (code[a.stop] !== q) continue;
+      if (!best || open > best.open) best = { open, close: a.stop };
+    }
+    return best;
+  };
 }
 
 // True when a star run is a template for a data-driven rating rather
@@ -1054,19 +1160,70 @@ function stringLiteralAround(code, start, end) {
 // variable (an array of star strings indexed by the rating counts too).
 // A constant slice, e.g. slice(0, 3), still shows a fixed number of
 // stars and stays a claim.
-function isStarTemplate(code, m) {
-  const str = stringLiteralAround(code, m.index, m.index + m[0].length);
+// `str` is the string literal around the run, from stringLiteralFinder.
+// No declaration match can start before `from` (see starTemplateChecker).
+// The text read for the declaration check is added to budget.spent, and
+// past SCAN_BUDGET that check is skipped: the answer is then false.
+function isStarTemplate(code, str, from, budget, uses) {
   if (!str) return false;
-  // "★★★★★".slice(0, rating): the literal is rendered from data.
-  if (/^\s*\.\s*(?:slice|substring)\s*\([^)]*[A-Za-z]/.test(code.slice(str.close + 1))) return true;
-  const before = code.slice(0, str.open);
+  // "★★★★★".slice(0, rating): the literal is rendered from data. A letter
+  // must come before the first ")", so the read stops at the first letter
+  // or ")", which is at the latest the next literal's own call. It needs
+  // no budget and runs past it too.
+  const direct = /\s*\.\s*(?:slice|substring)\s*\([^)A-Za-z]*[A-Za-z]/y;
+  direct.lastIndex = str.close + 1;
+  if (direct.test(code)) return true;
+  if (budget.spent > SCAN_BUDGET) return false;
+  budget.spent += str.open - from;
+  const before = code.slice(from, str.open);
   const decl = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\[[^\]]*|[^;"']*)$/.exec(before)
     || /([A-Za-z_$][\w$]*)\s*=\s*(?:\[[^\]]*|[^;"']*)$/.exec(before)
     || /([A-Za-z_$][\w$]*)\s*:\s*[^;"']*$/.exec(before);
   if (!decl) return false;
   const name = decl[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const use = new RegExp(`\\b${name}\\s*(?:\\.\\s*(?:slice|substring)\\s*\\([^)]*[A-Za-z]|\\[\\s*[A-Za-z_$])`);
-  return use.test(code.slice(str.close + 1));
+  // The first use after the literal is kept per name: it is still the first
+  // use for a later literal until one closes past it. The search starts
+  // right after a closing quote either way, so \b reads the same.
+  let use = uses.get(name);
+  if (!use || (use.at !== -1 && use.at <= str.close)) {
+    const re = new RegExp(`\\b${name}\\s*(?:\\.\\s*(?:slice|substring)\\s*\\([^)A-Za-z]*[A-Za-z]|\\[\\s*[A-Za-z_$])`, "g");
+    re.lastIndex = str.close + 1;
+    const m = re.exec(code);
+    budget.spent += (m ? m.index : code.length) - str.close;
+    use = { at: m ? m.index : -1 };
+    uses.set(name, use);
+  }
+  return use.at !== -1;
+}
+
+// Returns a function that runs isStarTemplate on a star run's string
+// literal (from stringLiteralFinder) with a narrow look-back (#617). A
+// declaration match ends at the literal. Its name and "=" or ":" hold no
+// ";", quote or bracket, and the value after them is either an array with
+// no "]" or a value with no ";" or quote. So the match starts after the last
+// ";", '"' or "'", or, when a "[" is still open, after the last "]".
+// Literals come in increasing order, so those positions are carried forward.
+function starTemplateChecker(code, budget) {
+  let cursor = 0;
+  let lastStop = -1;
+  let lastOpen = -1;
+  let lastClose = -1;
+  const uses = new Map();
+  return (str) => {
+    if (str.open < cursor) {
+      cursor = 0;
+      lastStop = lastOpen = lastClose = -1;
+      uses.clear();
+    }
+    for (; cursor < str.open; cursor++) {
+      const c = code[cursor];
+      if (c === ";" || c === '"' || c === "'") lastStop = cursor;
+      else if (c === "[") lastOpen = cursor;
+      else if (c === "]") lastClose = cursor;
+    }
+    const from = lastOpen > lastClose ? Math.min(lastStop, lastClose) + 1 : lastStop + 1;
+    return isStarTemplate(code, str, from, budget, uses);
+  };
 }
 
 // isRegexStart, plus the slash right after an arrow (() => /x/.test(v)).
@@ -3812,16 +3969,37 @@ const rules = [
       // word boundary after it, so "userspace" stays quiet.
       const re = /\b(?:trusted|loved|used) by (?:over |more than )?[\d,.]+\s*[kKM]?\+?\s*(?:[A-Za-z]+\s+)?(?:teams|companies|developers|users|customers|people|businesses|engineers|startups|founders|organi[sz]ations|brands|designers|makers|members|students|marketers)\b|\bjoin (?:over |more than )?[\d,.]+\s*[kKM]?\+?\s+(?:[A-Za-z]+\s+)?(?:teams|companies|developers|users|customers|people|businesses|others|creators|engineers|startups|founders|organi[sz]ations|brands|designers|makers|members|students|marketers)\b|\b(?:trusted|loved|used) by (?:the world(?:\\?['\u2019])s (?:best|leading|top)\s+(?:teams|companies|developers|users|customers|people|businesses|creators)\b|(?:thousands|millions) of (?:[A-Za-z]+\s+)?(?:teams|companies|developers|users|customers|people|businesses|creators)\b|teams\s+at\b|developers everywhere\b)|\bjoin (?:thousands|millions|hundreds) of (?:[A-Za-z]+\s+)?(?:teams|companies|developers|users|customers|people|businesses|creators)\b|\b\d+\s?[x×] (?:faster|better|more productive|cheaper)\b|\brated\s+\d+(?:\.\d+)?\s*\/\s*5\b|\b\d\.\d+\s+out of 5\b|\b[1-5]\s+out of 5 stars\b|(?<![★⭐]\uFE0F?)(?:[★⭐]\uFE0F?){4,5}(?![★⭐])/i;
       const hits = [];
+      // Built on the first star run and carried forward to the next ones,
+      // so many runs do not each read the file from the start (#617).
+      let enclosingTags = null;
+      let stringAround = null;
+      let starTemplate = null;
+      // One string literal can hold many runs: its answer is kept.
+      let template = { open: -1, result: false };
+      const budget = { spent: 0 };
       for (const m of matches(re, code)) {
         // Only the star branch has carve-outs; the numeric claims always count.
         if (/^[★⭐]/.test(m[0])) {
+          if (!enclosingTags) {
+            enclosingTags = enclosingElementTracker(code);
+            stringAround = stringLiteralFinder(code);
+            starTemplate = starTemplateChecker(code, budget);
+          }
           // A star-rating input (a button whose handler sets the rating) is
           // an input, not a claim (#403). Any enclosing element may be the
           // input, e.g. a button wrapping the stars in a span.
-          if (enclosingElementTags(code, m.index).some(isRatingInputTag)) continue;
+          // A carried tag is read once, however many runs it encloses.
+          if (insideRatingInput(enclosingTags(m.index))) continue;
           // A star string sliced or indexed by the rating renders a
-          // data-driven rating; it is not itself a claim.
-          if (isStarTemplate(code, m)) continue;
+          // data-driven rating; it is not itself a claim. Past SCAN_BUDGET
+          // only the declaration check stops: a literal sliced directly is
+          // still quiet, any other run counts, and the scan goes on, so
+          // later claims are still found.
+          const str = stringAround(m.index, m.index + m[0].length);
+          if (str && str.open !== template.open) {
+            template = { open: str.open, result: starTemplate(str) };
+          }
+          if (str && template.result) continue;
         }
         // "Used by teams at ..." only counts with an organization name after
         // it; "at the start of each sprint" and "at the same time" are

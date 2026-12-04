@@ -216,6 +216,16 @@ const hostile = [
   ["gradient-text", "kotlin", repeat("TextStyle(brush = g) ", 200000)],
   ["gradient-text", "kotlin", repeat("val g = Brush.linearGradient(", 200000) + repeat("TextStyle(brush = g) ", 100000)],
   ["gradient-text", "kotlin", repeat("val g = Brush.linearGradient() TextStyle(brush = g) ", 200000)],
+  ["unverified-claim", "js", repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", '"' + repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", repeat('"★★★★★" ', 300000)],
+  ["unverified-claim", "js", repeat('<a title="★★★★★ ', 300000)],
+  ["unverified-claim", "js", repeat("<button onClick={() => setRating(1)}>★★★★★ ", 300000)],
+  ["unverified-claim", "js", '<div data-x="' + repeat("a", 300000) + '">' + repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", repeat("<div>★★★★★ ", 600000)],
+  ["unverified-claim", "js", repeat("<div></x>★★★★★ ", 600000)],
+  ["unverified-claim", "js", repeat('"★★★★★".slice(0 ', 600000)],
+  ["unverified-claim", "js", repeat('S="★★★★★";S.slice(0,', 1000000)],
 ];
 for (const [ruleId, stack, source] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -377,4 +387,43 @@ test("nested cards after a triple-quoted string with quotes and braces inside ar
   assert.deepStrictEqual(linesFor("nested-cards", kotlin, "A.kt"), [1]);
   assert.deepStrictEqual(linesFor("nested-cards", 'Card { Text("""x"""); Card {} }\n', "A.kt"), [1]);
   assert.deepStrictEqual(linesFor("nested-cards", "var s = '''say '}';''';\nCard(child: Card(child: Text(s)));\n", "a.dart"), [2]);
+});
+
+test("unverified-claim reads each of many star runs in one file the same as on its own (#617)", () => {
+  const src = [
+    "<button onClick={() => setRating(5)}><span>★★★★★</span></button>",
+    "<p>★★★★★</p>",
+    "const STARS = \"★★★★★\";",
+    "<p>{STARS.slice(0, rating)}</p>",
+    "<p>{\"★★★★★\".slice(0, rating)}</p>",
+    "const FIXED = \"★★★★★\";",
+    "<p>{FIXED.slice(0, 3)}</p>",
+    "<a title=\"★★★★★\">★★★★★</a>",
+    "<div aria-label=\"Rate this\"><b>★★★★★</b></div>",
+    "<p>'★★★★★ ★★★★★'</p>",
+  ].join("\n") + "\n";
+  assert.deepStrictEqual(linesFor("unverified-claim", src, "a.tsx"), [2, 6, 8, 10]);
+});
+
+test("unverified-claim still finds later claims once the star template budget is spent (#617)", () => {
+  let src = "";
+  for (let i = 0; i < 1500; i++) src += `const S${i} = "★★★★★";\n`;
+  src += "x".repeat(20000) + "\n<p>10x faster</p>\n";
+  assert.ok(linesFor("unverified-claim", src, "a.tsx").includes(1502));
+});
+
+test("unverified-claim keeps a directly sliced star literal quiet once the budget is spent (#617)", () => {
+  let src = "";
+  for (let i = 0; i < 1500; i++) src += `const S${i} = "★★★★★";\n`;
+  src += "x".repeat(20000) + "\n<p>{\"★★★★★\".slice(0, rating)}</p>\n<p>{\"★★★★★\".slice(0, 3)}</p>\n";
+  const lines = linesFor("unverified-claim", src, "a.tsx");
+  assert.ok(!lines.includes(1502));
+  assert.ok(lines.includes(1503));
+});
+
+test("unverified-claim reads deeply nested elements around star runs the same (#617)", () => {
+  const deep = "<div>".repeat(3000);
+  assert.deepStrictEqual(linesFor("unverified-claim", `${deep}\n<p>★★★★★</p>\n<p>★★★★★</p>\n`, "a.tsx"), [2, 3]);
+  const input = `<section aria-label="Rate this">${deep}\n<p>★★★★★</p>\n</section>\n<p>★★★★★</p>\n`;
+  assert.deepStrictEqual(linesFor("unverified-claim", input, "a.tsx"), [4]);
 });
