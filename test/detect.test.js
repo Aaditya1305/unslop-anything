@@ -905,7 +905,7 @@ test("--list-rules shows stacks and platforms, and --json includes them", () => 
     }
     assert.deepStrictEqual(byId.get("slop-gradient").stacks, "all");
     assert.deepStrictEqual(byId.get("slop-gradient").platforms, "all");
-    assert.deepStrictEqual(byId.get("nested-cards").stacks, ["js", "kotlin", "dart", "web"]);
+    assert.deepStrictEqual(byId.get("nested-cards").stacks, ["js", "kotlin", "dart", "web", "xml"]);
     assert.deepStrictEqual(byId.get("nested-cards").platforms, "all");
     assert.deepStrictEqual(byId.get("drawer-nav").stacks, "all");
     assert.deepStrictEqual(byId.get("drawer-nav").platforms, ["mobile", "universal"]);
@@ -6206,6 +6206,64 @@ test("nested-cards catches Flutter's Card.filled and Card.outlined (issue #356)"
   // A single named-constructor card with no card inside stays quiet.
   assert.deepStrictEqual(cardLines(tree("Card.outlined", "Padding")), []);
   assert.deepStrictEqual(cardLines(tree("Card.filled", "ListTile")), []);
+});
+
+test("nested-cards reads Android XML MaterialCardView and CardView nesting (issue #561)", () => {
+  const cardLines = (src) =>
+    scanSource(src, "item_order.xml", { kind: "mobile" }).filter((f) => f.rule === "nested-cards").map((f) => f.line);
+  const card = "com.google.android.material.card.MaterialCardView";
+  const layout = (outer, inner) =>
+    `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">\n  <${outer} android:layout_width="match_parent">\n    ${inner}\n  </${outer}>\n</LinearLayout>\n`;
+
+  assert.deepStrictEqual(cardLines(layout(card, `<${card} android:layout_width="match_parent"><TextView android:text="Inner" /></${card}>`)), [2]);
+  assert.deepStrictEqual(cardLines(layout("androidx.cardview.widget.CardView", `<CardView><TextView android:text="Inner" /></CardView>`)), [2]);
+  // Quiet: a self-closing card, siblings, and a card holding a button or chips.
+  assert.deepStrictEqual(cardLines(`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">\n  <${card} android:layout_width="match_parent" />\n</LinearLayout>\n`), []);
+  assert.deepStrictEqual(cardLines(`<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">\n  <${card}><TextView android:text="A" /></${card}>\n  <${card}><TextView android:text="B" /></${card}>\n</LinearLayout>\n`), []);
+  assert.deepStrictEqual(cardLines(layout(card, `<com.google.android.material.button.MaterialButton android:text="Go" />`)), []);
+  assert.deepStrictEqual(cardLines(layout(card, `<com.google.android.material.chip.ChipGroup android:id="@+id/tags" />`)), []);
+  // An item layout whose root is a MaterialCardView is scanned.
+  assert.deepStrictEqual(
+    cardLines(`<${card} xmlns:android="http://schemas.android.com/apk/res/android">\n  <${card}><TextView android:text="Inner" /></${card}>\n</${card}>\n`),
+    [1],
+  );
+});
+
+test("nested-cards scans bare Android card tags and multiline XML attributes (issue #561)", () => {
+  const cardLines = (src) =>
+    scanSource(src, "item_order.xml", { kind: "mobile" }).filter((f) => f.rule === "nested-cards").map((f) => f.line);
+
+  // Bare names must pass the XML stack gate without another recognized Android tag.
+  assert.deepStrictEqual(cardLines("<MaterialCardView>\n  <CardView><View />\n  </CardView>\n</MaterialCardView>\n"), [1]);
+  assert.deepStrictEqual(cardLines("<android.support.v7.widget.CardView>\n  <MaterialCardView><View />\n  </MaterialCardView>\n</android.support.v7.widget.CardView>\n"), [1]);
+
+  // XML attribute values may span lines; their closing quote must not hide nested tags.
+  assert.deepStrictEqual(
+    cardLines('<LinearLayout>\n  <MaterialCardView android:contentDescription="first\nsecond">\n    <CardView><TextView /></CardView>\n  </MaterialCardView>\n</LinearLayout>\n'),
+    [2],
+  );
+
+  // Quotes in XML text stay line-bounded, and comments remain contained separately.
+  assert.deepStrictEqual(
+    cardLines('<LinearLayout>\n"unclosed text\n  <MaterialCardView><CardView><TextView /></CardView></MaterialCardView>\n</LinearLayout>\n'),
+    [3],
+  );
+  assert.deepStrictEqual(
+    cardLines('<LinearLayout>\n  <!-- " comment\n    <MaterialCardView><CardView><TextView /></CardView></MaterialCardView>\n  -->\n</LinearLayout>\n'),
+    [],
+  );
+
+  // A greater-than sign in one attribute must not end the tag before a later multiline value.
+  assert.deepStrictEqual(
+    cardLines('<LinearLayout>\n  <MaterialCardView hint="a > b" description="first\nsecond">\n    <CardView><TextView /></CardView>\n  </MaterialCardView>\n</LinearLayout>\n'),
+    [2],
+  );
+
+  // XML treats a backslash as data, so it cannot escape an attribute's closing quote.
+  assert.deepStrictEqual(
+    cardLines('<LinearLayout>\n  <MaterialCardView description="path\\">\n    <CardView><TextView /></CardView>\n  </MaterialCardView>\n</LinearLayout>\n'),
+    [2],
+  );
 });
 
 test("glow-shadow skips box-shadow focus rings with no blur (issue #360)", () => {

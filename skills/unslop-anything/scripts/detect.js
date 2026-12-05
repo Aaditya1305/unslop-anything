@@ -467,7 +467,7 @@ function stringLiterals(code, stack) {
   const isTriple = (i) =>
     TRIPLE_QUOTE_STACKS.has(stack) && (code[i] === '"' || (code[i] === "'" && stack === "dart")) && code.startsWith(code[i].repeat(3), i);
 
-  const openLiteral = (i) => {
+  const openLiteral = (i, xmlAttributeValue) => {
     const quote = code[i];
     const hashes = rawHashes(i);
     const triple = isTriple(i);
@@ -476,20 +476,42 @@ function stringLiterals(code, stack) {
       start: i,
       from: i + delimiter.length,
       closer: delimiter + "#".repeat(hashes),
-      escapes: hashes === 0 && !(triple && stack === "kotlin") && !(stack === "dart" && dartRawQuote(code, i)),
+      escapes: stack !== "xml" && hashes === 0 && !(triple && stack === "kotlin") && !(stack === "dart" && dartRawQuote(code, i)),
       interpolates: stack === "swift" && quote === '"' && hashes === 0,
-      lineBound: !triple && hashes === 0 && quote !== "`",
+      lineBound: !triple && hashes === 0 && quote !== "`" && !xmlAttributeValue,
     };
   };
 
   const frames = [];
+  // Keep XML attribute detection in this pass so large files stay linear.
+  let xmlInTag = false;
+  let xmlAwaitingAttributeValue = false;
   let i = 0;
   while (i < code.length) {
     const top = frames[frames.length - 1];
     const c = code[i];
     if (!top) {
+      if (stack === "xml" && c === "<") {
+        xmlInTag = true;
+        xmlAwaitingAttributeValue = false;
+      } else if (stack === "xml" && xmlInTag && c === ">") {
+        xmlInTag = false;
+        xmlAwaitingAttributeValue = false;
+      } else if (stack === "xml" && xmlInTag && c === "=") {
+        xmlAwaitingAttributeValue = true;
+      } else if (
+        stack === "xml"
+        && xmlAwaitingAttributeValue
+        && !/\s/.test(c)
+        && c !== '"'
+        && c !== "'"
+      ) {
+        xmlAwaitingAttributeValue = false;
+      }
       if (quoteStart(i)) {
-        frames.push(openLiteral(i));
+        const xmlAttributeValue = stack === "xml" && xmlInTag && xmlAwaitingAttributeValue;
+        frames.push(openLiteral(i, xmlAttributeValue));
+        if (xmlAttributeValue) xmlAwaitingAttributeValue = false;
         i = frames[frames.length - 1].from;
       } else {
         i++;
@@ -2696,7 +2718,7 @@ const rules = [
     id: "nested-cards",
     family: "looks-generated",
     severity: "noticeable",
-    stacks: ["js", "kotlin", "dart", "web"],
+    stacks: ["js", "kotlin", "dart", "web", "xml"],
     message: "A card inside a card.",
     fix: "Keep one container level. Group inner content with spacing, a divider, or a list section instead.",
     find({ code: source, stack }) {
@@ -2729,6 +2751,16 @@ const rules = [
           const attributes = code.slice(m.index + m[0].length, end);
           if (/\/\s*$/.test(attributes) || !isClassCard(m[1], attributes)) continue;
           if (containsNestedTag(code, end + 1, m[1], isClassCard)) hits.push(m.index);
+        }
+      } else if (stack === "xml") {
+        // Android View cards: MaterialCardView and CardView, bare or fully qualified (#561).
+        const isViewCard = (name) => /(?:^|\.)(?:MaterialCardView|CardView)$/.test(name);
+        for (const m of matches(/<((?:[A-Za-z]\w*\.)*(?:MaterialCardView|CardView))(?=[\s/>])/, code)) {
+          if (budget.spent > SCAN_BUDGET) break;
+          const end = budgetedTagEnd(code, m.index + m[0].length, budget);
+          if (end === -1) continue;
+          if (/\/\s*$/.test(code.slice(m.index + m[0].length, end))) continue;
+          if (containsNestedTag(code, end + 1, m[1], isViewCard)) hits.push(m.index);
         }
       } else {
         // Flutter's Material 3 named constructors Card.filled( and Card.outlined( are cards too (#356).
@@ -5145,7 +5177,7 @@ function clipSnippet(text) {
 function scanSource(text, file, options = {}) {
   const stack = options.stack || stackForFile(file);
   if (!stack) return [];
-  if (stack === "xml" && !/<(?:LinearLayout|ConstraintLayout|TextView|FrameLayout|RelativeLayout|manifest|application|shape|gradient|resources|androidx\.|android\.support\.)/.test(text)) return [];
+  if (stack === "xml" && !/<(?:LinearLayout|ConstraintLayout|TextView|FrameLayout|RelativeLayout|MaterialCardView|CardView|manifest|application|shape|gradient|resources|androidx\.|android\.support\.|com\.google\.android\.material\.)/.test(text)) return [];
   const code = blankComments(blankTemplateComments(text, file), stack);
   const starts = lineStarts(text);
   const lines = text.split("\n");
