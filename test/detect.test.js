@@ -1668,6 +1668,31 @@ test("slop-gradient reads Tailwind v4 bare bg-radial and bg-conic (issue #401)",
   assert.deepStrictEqual(lines('<div className="tw-bg-gradient-to-r tw-from-purple-500 tw-to-pink-500" />\n'), [1]);
 });
 
+test("slop-gradient reads Tailwind gradients inside @apply (issue #707)", () => {
+  const lines = (src, file = "app.css") => scanSource(src, file).filter((f) => f.rule === "slop-gradient").map((f) => f.line);
+  assert.deepStrictEqual(lines(".hero {\n  @apply bg-gradient-to-r from-purple-600 to-pink-500;\n}\n"), [2]);
+  assert.deepStrictEqual(lines(".hero {\n  @apply bg-linear-to-r from-violet-600 to-fuchsia-500;\n}\n"), [2]);
+  assert.deepStrictEqual(lines(".hero { @apply bg-radial from-[#7c3aed] to-white; }\n", "app.scss"), [1]);
+  assert.deepStrictEqual(lines(".hero { @apply bg-conic from-white via-fuchsia-500 to-white }\n"), [1]);
+  const style = ".hero { @apply bg-gradient-to-r from-purple-600 to-pink-500; }";
+  assert.deepStrictEqual(lines(`<template><div class="hero" /></template>\n<style>\n${style}\n</style>\n`, "Hero.vue"), [3]);
+  assert.deepStrictEqual(lines(`<div class="hero" />\n<style>\n${style}\n</style>\n`, "Hero.svelte"), [3]);
+  assert.deepStrictEqual(lines(`---\n---\n<div class="hero" />\n<style>\n${style}\n</style>\n`, "Hero.astro"), [5]);
+  // A closing tag may have whitespace before ">".
+  assert.deepStrictEqual(lines("<template><div /></template>\n<style>.a { @apply bg-linear-to-r from-purple-600; }</style >\n", "Hero.vue"), [2]);
+  assert.deepStrictEqual(lines(`<div class="hero" />\n<style>\n${style}\n</style\n>\n`, "Hero.svelte"), [3]);
+  // Near misses: brand-free stops, a flat color, stops with no gradient class, or the class in another @apply.
+  assert.deepStrictEqual(lines(".hero { @apply bg-gradient-to-r from-sky-500 to-emerald-500; }\n"), []);
+  assert.deepStrictEqual(lines(".hero { @apply bg-purple-600; }\n"), []);
+  assert.deepStrictEqual(lines(".hero { @apply from-purple-600 to-pink-500; }\n"), []);
+  assert.deepStrictEqual(lines(".a { @apply bg-gradient-to-r; }\n.b { @apply from-purple-600 to-pink-500; }\n"), []);
+  assert.deepStrictEqual(lines(".hero { @apply bg-radialish from-purple-600 to-pink-500; }\n"), []);
+  // In a web file only <style> blocks are CSS: @apply in markup is not read.
+  assert.deepStrictEqual(lines('<template><div title="@apply bg-linear-to-r" class="from-purple-600 to-pink-500" /></template>\n', "Hero.vue"), []);
+  // A logo, icon or brand stylesheet keeps its gradient.
+  assert.deepStrictEqual(lines(`${style}\n`, "AppLogo.css"), []);
+});
+
 test("slop-gradient reads conic gradients (issue #373)", () => {
   const rulesFor = (src, file = "a.css") => scanSource(src, file).map((f) => f.rule).filter((r) => r === "slop-gradient");
   const flagged = [

@@ -1271,7 +1271,7 @@ function* matches(re, text) {
 function stylesheets(code, stack) {
   if (stack === "css") return [{ text: code, offset: 0 }];
   if (stack !== "web") return [];
-  return [...matches(/<style\b[^>]*>([\s\S]*?)<\/style>/i, code)].map((m) => ({
+  return [...matches(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/i, code)].map((m) => ({
     text: m[1],
     offset: m.index + m[0].indexOf(">") + 1,
   }));
@@ -2484,6 +2484,13 @@ function blankLiterals(code, stack, closedOnly = false) {
   return masked.join("");
 }
 
+function tailwindSlopStops(scope, stack) {
+  if (/\b(?:from|via|to)-(?:purple|violet|indigo|fuchsia|pink)-\d{2,3}\b/.test(scope)) return true;
+  // Arbitrary stops carry the color itself: from-[#7c3aed], from-[rgb(...)], from-[hsl(...)].
+  const arbitrary = [...scope.matchAll(/\b(?:from|via|to)-\[([^\]]+)\]/g)].map((s) => s[1].replace(/_/g, " ")).join(" ");
+  return [...hexColors(arbitrary, stack), ...cssFunctionColors(arbitrary)].some(isSlopHue);
+}
+
 function ownerTagName(code, index) {
   const from = Math.max(0, index - 2000);
   return containingTagName(code.slice(from, index + 4000), index - from);
@@ -2526,19 +2533,20 @@ const rules = [
       // for the whole file and the outermost one that holds the string is taken (#616).
       let twCalls = null;
       const twState = { next: 0 };
-      // Whether a scope holds a slop stop. Arbitrary stops carry the color itself:
-      // from-[#7c3aed], from-[rgb(...)], from-[hsl(...)].
-      const slopStops = (scope) => {
-        const arbitrary = [...scope.matchAll(/\b(?:from|via|to)-\[([^\]]+)\]/g)].map((s) => s[1].replace(/_/g, " ")).join(" ");
-        return /\b(?:from|via|to)-(?:purple|violet|indigo|fuchsia|pink)-\d{2,3}\b/.test(scope) || [...hexColors(arbitrary, stack), ...cssFunctionColors(arbitrary)].some(isSlopHue);
-      };
       for (const m of matches(/["'`][^"'`\n]*\bbg-(?:(?:gradient|linear)-|(?:radial|conic)(?=[-/!\s"'`]))[^"'`\n]*["'`]/, code)) {
         twCalls ??= tailwindCallScopes(code);
         const call = callHolding(twCalls, m.index, twState);
         // Every string in one call has the same stops, so the call is read once
         // and its answer kept on it, as reduced-motion does (#739).
-        if (call && call[2] === undefined) call[2] = slopStops(code.slice(call[0], call[1]));
-        if (call ? call[2] : slopStops(m[0])) hits.push(m.index);
+        if (call && call[2] === undefined) call[2] = tailwindSlopStops(code.slice(call[0], call[1]), stack);
+        if (call ? call[2] : tailwindSlopStops(m[0], stack)) hits.push(m.index);
+      }
+      // The same classes in a stylesheet's @apply, or in a <style> block (issue #707).
+      // Only CSS is read (markup text and attributes are not), and only one declaration: up to ; or } or the line end.
+      for (const sheet of stylesheets(code, stack)) {
+        for (const m of matches(/@apply\b[^;}\n]*/, sheet.text)) {
+          if (/\bbg-(?:(?:gradient|linear)-|(?:radial|conic)(?=[-/!\s]|$))/.test(m[0]) && tailwindSlopStops(m[0], stack)) hits.push(sheet.offset + m.index);
+        }
       }
       return hits;
     },
