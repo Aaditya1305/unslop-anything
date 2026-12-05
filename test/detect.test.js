@@ -8090,6 +8090,105 @@ test("unvirtualized-list catches mapped children in a Flutter GridView (issue #7
   assert.deepStrictEqual(lines("GridView.count(\n  scrollDirection: Axis.horizontal,\n  crossAxisCount: 2,\n  children: products.map((p) => ProductCard(p)).toList(),\n)\n"), []);
 });
 
+test("unvirtualized-list catches eager Flutter slivers in CustomScrollView (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (sliver) => `CustomScrollView(\n  slivers: [SliverAppBar(), ${sliver}],\n)\n`;
+  const mapped = "items.map((i) => ItemRow(i)).toList()";
+  const box = (widget, children) => `SliverToBoxAdapter(child: ${widget}(children: ${children}))`;
+
+  for (const sliver of [
+    box("Column", mapped),
+    box("Wrap", "[for (final i in items) ItemRow(i)]"),
+    box("Column", "List.generate(items.length, (i) => ItemRow(items[i]))"),
+    box("Wrap", "[...items.map((i) => ItemRow(i))]"),
+    `SliverList(delegate: SliverChildListDelegate(${mapped}))`,
+    `SliverList.list(children: ${mapped})`,
+  ]) assert.deepStrictEqual(lines(scroll(sliver)), [1], sliver);
+
+  for (const sliver of [
+    "SliverList.builder(itemBuilder: (c, i) => ItemRow(items[i]))",
+    "SliverList(delegate: SliverChildBuilderDelegate((c, i) => ItemRow(items[i])))",
+    "SliverGrid.builder(gridDelegate: grid, itemBuilder: (c, i) => ItemRow(items[i]))",
+    box("Column", "[Header(), Summary()]"),
+    box("Column", '[Text(items.map((i) => i.name).join(", "))]'),
+  ]) assert.deepStrictEqual(lines(scroll(sliver)), [], sliver);
+
+  assert.deepStrictEqual(lines(`CustomScrollView(scrollDirection: Axis.horizontal, slivers: [${box("Column", mapped)}])`), []);
+  assert.deepStrictEqual(lines(box("Column", mapped)), []);
+});
+
+test("unvirtualized-list ignores Flutter sliver delegate options outside the child list (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (children, offset) => `CustomScrollView(slivers: [SliverList(
+    delegate: SliverChildListDelegate(${children}, semanticIndexOffset: ${offset}),
+  )])`;
+
+  assert.deepStrictEqual(lines(scroll("[Header(), Summary()]", "sections.map((s) => s.length).fold(0, (a, b) => a + b)")), []);
+  assert.deepStrictEqual(lines(scroll("items.map((i) => ItemRow(i)).toList()", "0")), [1]);
+});
+
+test("unvirtualized-list finds Flutter sliver delegate children after named options (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (args) => `CustomScrollView(slivers: [SliverList(delegate: SliverChildListDelegate(${args}))])`;
+  const mapped = "items.map((i) => ItemRow(i)).toList()";
+  assert.deepStrictEqual(lines(scroll(`semanticIndexOffset: 0, ${mapped}, addSemanticIndexes: false`)), [1]);
+  assert.deepStrictEqual(lines(scroll(`semanticIndexOffset: offsets.map((i) => i.value).first, [Header(), Summary()]`)), []);
+  assert.deepStrictEqual(lines(scroll(`${mapped}, semanticIndexOffset: 0`)), [1]);
+});
+
+test("unvirtualized-list ignores maps inside fixed Flutter sliver children (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (sliver) => `CustomScrollView(slivers: [${sliver}])`;
+  const fixed = "Text(items.map((i) => i.name).toList().toString())";
+  assert.deepStrictEqual(lines(scroll(`SliverList.list(children: [${fixed}])`)), []);
+  assert.deepStrictEqual(lines(scroll(`SliverToBoxAdapter(child: Wrap(children: [${fixed}]))`)), []);
+  assert.deepStrictEqual(lines(scroll(`SliverList(delegate: SliverChildListDelegate([${fixed}]))`)), []);
+  assert.deepStrictEqual(lines(scroll(`SliverList.list(children: [${fixed}, ...items.map((i) => ItemRow(i))])`)), [1]);
+  assert.deepStrictEqual(lines(scroll(`SliverList.list(children: <Widget>[if (show) ${fixed}])`)), []);
+  assert.deepStrictEqual(lines(scroll(`SliverList.list(children: <Widget>[if (show) ${fixed} else ...items.map((i) => ItemRow(i))])`)), [1]);
+  assert.deepStrictEqual(lines(scroll("SliverList.list(children: [...(items.map((i) => ItemRow(i)).toList())])")), [1]);
+  assert.deepStrictEqual(lines(scroll("SliverList.list(children: items.map((i) => ItemRow(i)).toList())")), [1]);
+});
+
+test("unvirtualized-list sees parenthesized conditional spreads in Flutter slivers (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const mapped = "items.map((i) => ItemRow(i)).toList()";
+  const fixed = "Text(items.map((i) => i.name).toList().toString())";
+  for (const sliver of [
+    (children) => `SliverToBoxAdapter(child: Column(children: ${children}))`,
+    (children) => `SliverList.list(children: ${children})`,
+    (children) => `SliverList(delegate: SliverChildListDelegate(${children}))`,
+  ]) {
+    const scroll = (children) => `CustomScrollView(slivers: [${sliver(children)}])`;
+    assert.deepStrictEqual(lines(scroll(`[if (show) ...(${mapped})]`)), [1]);
+    assert.deepStrictEqual(lines(scroll(`[if (show) ${fixed} else if (other) ...?(${mapped})]`)), [1]);
+    assert.deepStrictEqual(lines(scroll(`[if (show) ${fixed} else ...([${fixed}])]`)), []);
+  }
+});
+
+test("unvirtualized-list checks the Flutter sliver List.of operand (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (children) => `CustomScrollView(slivers: [SliverList.list(children: ${children})])`;
+  const mapped = "items.map((i) => ItemRow(i)).toList()";
+  const fixed = "Text(items.map((i) => i.name).toList().toString())";
+  assert.deepStrictEqual(lines(scroll(`List.of(${mapped})`)), [1]);
+  assert.deepStrictEqual(lines(scroll(`List<Widget>.of(${mapped}, growable: false)`)), [1]);
+  assert.deepStrictEqual(lines(scroll(`[if (show) ...List.of(${mapped})]`)), [1]);
+  assert.deepStrictEqual(lines(scroll(`List.of([${fixed}], growable: false)`)), []);
+  assert.deepStrictEqual(lines(scroll(`[Text(List.of(${mapped}).toString())]`)), []);
+});
+
+test("unvirtualized-list ignores nested horizontal children in Flutter slivers (issue #793)", () => {
+  const lines = (src) => scanSource(src, "orders_page.dart").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const scroll = (children) => `CustomScrollView(slivers: [SliverToBoxAdapter(
+    child: Column(children: [${children}]),
+  )])`;
+  const horizontal = "SizedBox(height: 80, child: ListView(scrollDirection: Axis.horizontal, children: chips.map((c) => Chip(c)).toList()))";
+
+  assert.deepStrictEqual(lines(scroll(horizontal)), []);
+  assert.deepStrictEqual(lines(scroll(`${horizontal}, ...items.map((i) => ItemRow(i))`)), [1]);
+});
+
 test("unvirtualized-list catches forEachIndexed in a scrolling Column (issue #469)", () => {
   const lines = (src) => scanSource(src, "List.kt").filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
   const column = (loop) => `@Composable\nfun A(items: List<Item>) {\n    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {\n        ${loop}\n    }\n}\n`;

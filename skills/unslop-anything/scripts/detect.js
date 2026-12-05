@@ -1774,18 +1774,15 @@ function closeOf(text, open) {
   return end < 0 ? text.length : end;
 }
 
-// Read one argument by name and skip commas inside nested expressions.
-function namedCallArgument(code, from, to, name) {
-  let argumentStart = from;
-  let valueStart = -1;
+// Split expressions at top-level separators, skipping nested groups and literals.
+function* expressionItems(code, from, to, separator = /,/y) {
+  let start = from;
   for (let i = from; i < to; i++) {
-    if (i === argumentStart) {
-      name.lastIndex = i;
-      if (name.test(code)) valueStart = name.lastIndex;
-    }
-    if (code[i] === ",") {
-      if (valueStart !== -1) return code.slice(valueStart, i);
-      argumentStart = i + 1;
+    separator.lastIndex = i;
+    if (separator.test(code)) {
+      yield code.slice(start, i);
+      start = separator.lastIndex;
+      i = start - 1;
       continue;
     }
     const literalEnd = skipExpressionLiteral(code, i, to);
@@ -1793,11 +1790,24 @@ function namedCallArgument(code, from, to, name) {
       i = literalEnd - 1;
     } else if ("([{".includes(code[i])) {
       const end = closeIndex(code, i);
-      if (end === -1 || end > to) return "";
+      if (end === -1 || end > to) return;
       i = end - 1;
     }
   }
-  return valueStart === -1 ? "" : code.slice(valueStart, to);
+  if (start < to) yield code.slice(start, to);
+}
+
+// Read a named argument, or the first positional one even if named options precede it.
+function namedCallArgument(code, from, to, name) {
+  for (const item of expressionItems(code, from, to)) {
+    if (name) {
+      name.lastIndex = 0;
+      if (name.test(item)) return item.slice(name.lastIndex);
+    } else if (item.trim() && !/^\s*[A-Za-z_$][\w$]*\s*:/.test(item)) {
+      return item;
+    }
+  }
+  return "";
 }
 
 // The width: of the nearest call around index that sets one, like the Container
@@ -2346,6 +2356,110 @@ function hasHorizontalArg(call) {
   return false;
 }
 
+// List.generate and collection-for eagerly build rows just like .map (issue #470).
+function eagerDartChildren(children) {
+  return mapsToList(children) || /\bList\.generate\(|(?:[\[,]|\belse)\s*for\s*\(/.test(children);
+}
+
+// Keep the expression's outer syntax while skipping the arguments of each call.
+function dartCollectionSyntax(text) {
+  let outer = "";
+  for (let i = 0; i < text.length; i++) {
+    const literalEnd = skipExpressionLiteral(text, i, text.length);
+    if (literalEnd !== i) {
+      outer += " ";
+      i = literalEnd - 1;
+    } else if ("([{".includes(text[i])) {
+      const end = closeIndex(text, i);
+      if (end === -1) return "";
+      outer += text[i] + text[end - 1];
+      i = end - 1;
+    } else {
+      outer += text[i];
+    }
+  }
+  return outer;
+}
+
+function eagerDartSliverItem(item, depth) {
+  if (depth > 16) return false;
+  const child = item.trim();
+  if (/^for\s*\(/.test(child)) return true;
+  const spread = /^\.\.\.\??\s*/.exec(child);
+  if (spread) return eagerDartSliverChildren(child.slice(spread[0].length), depth + 1);
+
+  // Keep the original arms so parentheses and list constructors in a spread are visible.
+  const condition = /^if\s*\(/.exec(child);
+  if (!condition) return false;
+  const end = closeIndex(child, condition[0].length - 1);
+  if (end === -1) return false;
+  for (const arm of expressionItems(child, end, child.length, /(?<![\w$.])else(?![\w$])/y)) {
+    if (eagerDartSliverItem(arm, depth + 1)) return true;
+  }
+  return false;
+}
+
+// A fixed widget may map data internally. Inspect the sliver's child collection and spreads (#793).
+function eagerDartSliverChildren(children, depth = 0) {
+  if (depth > 16) return false;
+  const text = children.trim().replace(/^const\s+/, "");
+  const typeEnd = skipTypeArguments(text, 0);
+  if (typeEnd === -1) return false;
+  const collection = text.slice(typeEnd).trimStart();
+  if (collection[0] === "(" && closeIndex(collection, 0) === collection.length) {
+    return eagerDartSliverChildren(collection.slice(1, -1), depth + 1);
+  }
+  if (collection[0] === "[" && closeIndex(collection, 0) === collection.length) {
+    for (const item of expressionItems(collection, 1, collection.length - 1)) {
+      if (eagerDartSliverItem(item, depth)) return true;
+    }
+    return false;
+  }
+
+  // List.of copies its first positional argument; named options do not build rows.
+  const list = /^List\s*(?=[<.])/.exec(text);
+  if (list) {
+    const end = skipTypeArguments(text, list[0].length);
+    const of = /\s*\.\s*of\s*\(/y;
+    of.lastIndex = end;
+    if (end !== -1 && of.test(text) && closeIndex(text, of.lastIndex - 1) === text.length) {
+      return eagerDartSliverChildren(namedCallArgument(text, of.lastIndex, text.length - 1), depth + 1);
+    }
+  }
+  const outer = dartCollectionSyntax(text);
+  return mapsToList(outer) || /\bList\.generate\(/.test(outer);
+}
+
+function eagerCustomScrollSliver(body) {
+  const slivers = namedCallArgument(body, 1, body.length - 1, /\s*slivers\s*:\s*/y);
+  const calls = /\b([A-Za-z_]\w*(?:\.\w+)?)\s*\(/g;
+  for (let call; (call = calls.exec(slivers)); ) {
+    const open = calls.lastIndex - 1;
+    const close = closeOf(slivers, open);
+    calls.lastIndex = close;
+    let children = "";
+    if (call[1] === "SliverToBoxAdapter") {
+      const child = namedCallArgument(slivers, open + 1, close - 1, /\s*child\s*:\s*/y).trim();
+      const widget = /^(?:const\s+)?(?:Column|Wrap)\s*\(/.exec(child);
+      if (widget) {
+        const start = widget[0].length;
+        children = namedCallArgument(child, start, closeOf(child, start - 1) - 1, /\s*children\s*:\s*/y);
+      }
+    } else if (call[1] === "SliverList.list") {
+      children = namedCallArgument(slivers, open + 1, close - 1, /\s*children\s*:\s*/y);
+    } else if (call[1] === "SliverList") {
+      const delegate = namedCallArgument(slivers, open + 1, close - 1, /\s*delegate\s*:\s*/y).trim();
+      const list = /^(?:const\s+)?SliverChildListDelegate(?:\.fixed)?\s*\(/.exec(delegate);
+      if (list) {
+        const start = list[0].length;
+        children = namedCallArgument(delegate, start, closeOf(delegate, start - 1) - 1);
+      }
+    }
+    if (eagerDartSliverChildren(children)) return true;
+  }
+  return false;
+}
+
 function projectRelative(file) {
   const absolute = path.resolve(file);
   for (let dir = path.dirname(absolute); ; dir = path.dirname(dir)) {
@@ -2711,6 +2825,23 @@ const rules = [
           if (!p || p.unit === "%") return NaN;
           return px(p.n, p.unit);
         };
+        const scope = (css, index, seen) => {
+          const open = css.lastIndexOf("{", index);
+          if (open === -1 || css.lastIndexOf("}", index) > open) {
+            const a = css.lastIndexOf("style=", index);
+            if (a === -1) return null;
+            const q = css[a + 6];
+            if (q !== '"' && q !== "'") return null;
+            const to = css.indexOf(q, a + 7);
+            if (to === -1 || to < index) return null;
+            return { text: css.slice(a + 7, to), key: "s" + a };
+          }
+          const key = "b" + open;
+          if (seen.has(key)) return { key };
+          let stop = open + 1;
+          while (stop < css.length && css[stop] !== "{" && css[stop] !== "}") stop++;
+          return { text: css.slice(open + 1, stop), key };
+        };
         const round = (d, w) => {
           if (!d) return false;
           const groups = d.raw.split("/").map((g) => g.trim().split(/\s+/).filter(Boolean));
@@ -2729,41 +2860,15 @@ const rules = [
         };
         const widthRx = new RegExp(`(?:^|[;{"'])\\s*(?<![-\\w])width\\s*:\\s*[^;}]+`, "gi");
         const scanCss = (css, offset) => {
-          const braces = matches(/[{}]/, css);
-          const styles = matches(/style=/, css);
-          let nextBrace = braces.next().value;
-          let nextStyle = styles.next().value;
-          let open = -1;
-          let style = -1;
           const seen = new Set();
           for (const m of matches(widthRx, css)) {
-            // Width matches are ordered. Advance the scope markers once instead of searching backwards for each width.
-            while (nextBrace && nextBrace.index <= m.index) {
-              open = nextBrace[0] === "{" ? nextBrace.index : -1;
-              nextBrace = braces.next().value;
-            }
-            let text;
-            if (open !== -1) {
-              if (seen.has(open)) continue;
-              seen.add(open);
-              text = css.slice(open + 1, nextBrace?.index);
-            } else {
-              while (nextStyle && nextStyle.index <= m.index) {
-                style = nextStyle.index;
-                nextStyle = styles.next().value;
-              }
-              if (style === -1 || seen.has(style)) continue;
-              seen.add(style);
-              const quote = css[style + 6];
-              if (quote !== '"' && quote !== "'") continue;
-              const end = css.indexOf(quote, style + 7);
-              if (end < m.index) continue;
-              text = css.slice(style + 7, end);
-            }
-            const w = measure(effective(text, "width"));
+            const r = scope(css, m.index, seen);
+            if (!r || seen.has(r.key)) continue;
+            seen.add(r.key);
+            const w = measure(effective(r.text, "width"));
             if (!small(w)) continue;
-            if (measure(effective(text, "height")) !== w) continue;
-            if (round(effective(text, "border-radius"), w)) hits.push(offset + m.index + m[0].search(/width/i));
+            if (measure(effective(r.text, "height")) !== w) continue;
+            if (round(effective(r.text, "border-radius"), w)) hits.push(offset + m.index + m[0].search(/width/i));
           }
         };
         if (stack === "css" || stack === "web") {
@@ -3244,14 +3349,15 @@ const rules = [
       if (stack === "dart") {
         // GridView.count and GridView.extent take a children list too; .builder and .custom are lazy (issue #758).
         const scroller = /\bSingleChildScrollView\s*\(|\bListView\s*\(|\bGridView(?:\.(?:count|extent))?\s*\(/g;
-        for (const m of matches(scroller, code)) {
+        const dartScrollers = new RegExp(`\\bCustomScrollView\\s*\\(|${scroller.source}`, "g");
+        for (const m of matches(dartScrollers, code)) {
           if (spent > SCAN_BUDGET) break;
           const open = m.index + m[0].length - 1;
           const close = closeOf(code, open);
           spent += close - open;
           let body = code.slice(open, close);
           if (hasHorizontalArg(body)) continue;
-          for (const inner of [...matches(scroller, body)].reverse()) {
+          for (const inner of [...matches(dartScrollers, body)].reverse()) {
             const innerOpen = inner.index + inner[0].length - 1;
             const innerEnd = closeOf(body, innerOpen);
             spent += innerEnd - inner.index;
@@ -3260,8 +3366,12 @@ const rules = [
               body = body.slice(0, inner.index) + body.slice(inner.index, innerEnd).replace(/[^\n]/g, " ") + body.slice(innerEnd);
             }
           }
-          // List.generate( builds every row up front just like .map( (issue #470).
-          if (/children:/.test(body) && (mapsToList(body) || /\bList\.generate\(|(?:[\[,]|\belse)\s*for\s*\(/.test(body))) hits.push(m.index);
+          // CustomScrollView builds row lists in eager slivers, not in its own children (issue #793).
+          if (m[0].startsWith("CustomScrollView")) {
+            if (eagerCustomScrollSliver(body)) hits.push(m.index);
+            continue;
+          }
+          if (/children:/.test(body) && eagerDartChildren(body)) hits.push(m.index);
         }
       }
       return hits;
