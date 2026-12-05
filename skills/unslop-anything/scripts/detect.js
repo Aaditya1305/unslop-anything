@@ -4874,13 +4874,31 @@ const rules = [
       for (const m of matches(/<input\b/i, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index + m[0].length, budget);
-        const tag = code
-          .slice(m.index, end === -1 ? undefined : end)
+        const raw = code.slice(m.index, end === -1 ? undefined : end);
+        // Quoted text is cut before the attributes are read, so a placeholder that says
+        // "value" is not one, and a placeholder holding "{...props}" is not a spread.
+        const bare = raw.replace(/"[^"]*"|'[^']*'/g, '""');
+        const tag = raw
           .replace(/(?<![\w-])(?!type\b|value\b)[\w:@.-]+\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+        // A whole static type counts, not the first literal in an expression:
+        // `type={"submit" === mode ? "submit" : "button"}` may render a blank button.
+        const type = /(?<![\w-])type\s*=\s*(?:"(submit|button)"|'(submit|button)'|(submit|button)|\{\s*(?:"(submit|button)"|'(submit|button)'|`(submit|button)`)\s*\})(?![\w-])/i.exec(tag);
+        const typeValue = type ? (type[1] ?? type[2] ?? type[3] ?? type[4] ?? type[5] ?? type[6]) : null;
         if (
-          /(?<![\w-])type\s*=\s*\{?\s*(["']?)(?:submit|button)\1(?![\w-])/i.test(tag) &&
+          typeValue &&
           /(?<![\w-])value\s*=\s*(?:\{\s*(["'`])(?:Submit|Click here|Tap here)\1\s*\}|(["'])(?:Submit|Click here|Tap here)\2|Submit(?=\s|\/?$))/i.test(tag)
         ) {
+          hits.push(m.index);
+          continue;
+        }
+        // With no value at all, the browser draws its own "Submit" label, which is the
+        // same vague button as value="Submit" (issue #709). A value that is written or
+        // bound, Svelte's {value} shorthand, a spread or a v-bind object that may carry
+        // one, and type="button" (drawn blank) are not this element's default label.
+        const suppliesValue =
+          /(?<![\w-])(?:\[(?:attr\.)?value\]|v-bind:value|:value|value|\{value\})(?=[\s=/>]|$)/i.test(bare) ||
+          /(?<![\w-])v-bind(?=\s*=)/i.test(bare);
+        if (typeValue && /^submit$/i.test(typeValue) && !suppliesValue && !/\{\s*\.\.\./.test(bare)) {
           hits.push(m.index);
         }
       }
