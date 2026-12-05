@@ -4913,6 +4913,8 @@ const rules = [
           const before = code.slice(Math.max(0, m.index - 80), m.index);
           const receiver = /(\w+)\s*[?!]*\s*\.\s*$/.exec(before);
           if (receiver) return /(?:button|btn)$/i.test(receiver[1]);
+          // title on an HTML element is a tooltip, not the label (issue #779)
+          if (/^title\s*=/i.test(m[0]) && /\s$/.test(before) && /^<[a-z][a-z\d]*(?![\w.:-])/.test(ownerTag(code, m.index) ?? "")) return false;
           return !/\b(?:Text|Label)\s*\(\s*$/.test(before);
         })
         .map((m) => m.index);
