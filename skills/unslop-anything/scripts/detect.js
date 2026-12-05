@@ -3532,6 +3532,81 @@ const rules = [
           const around = code.slice(Math.max(0, m.index - 160), m.index + 160);
           if (/\.(?:tracking|kerning)\(\s*[1-9]/.test(around)) hits.push(m.index);
         }
+        // A literal already in capitals, or .uppercased(), with .tracking or
+        // .kerning in the modifier chain (#551). SwiftUI puts the spacing in
+        // modifiers after the Text call, so capsText cannot be reused here:
+        // it expects the spacing inside the Text(...) call and reads
+        // .toUpperCase( / .uppercase(, not Swift's .uppercased(). The bar
+        // stays the same: three or more capitals, no lower-case letters.
+        // A sibling view on the same line ends this Text's chain at the
+        // statement separator (#702): `Text("OVERVIEW"); Text("x")
+        // .tracking(2)` must stay quiet. A `;` inside a string, a call,
+        // or a closure body is not a separator.
+        const cutAtSibling = (line) => {
+          let depth = 0;
+          let quote = "";
+          for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (quote) {
+              if (c === "\\") i++;
+              else if (c === quote) quote = "";
+              continue;
+            }
+            if (c === '"' || c === "'") quote = c;
+            else if (c === "(" || c === "[" || c === "{") depth++;
+            else if ((c === ")" || c === "]" || c === "}") && depth > 0) depth--;
+            else if (c === ";" && depth === 0) return line.slice(0, i);
+          }
+          return line;
+        };
+        // Parenthesis depth outside string literals, so a modifier argument
+        // spanning lines is consumed through its closing delimiter (#702).
+        const parenDepth = (s) => {
+          let depth = 0;
+          let quote = "";
+          for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (quote) {
+              if (c === "\\") i++;
+              else if (c === quote) quote = "";
+              continue;
+            }
+            if (c === '"' || c === "'") quote = c;
+            else if (c === "(") depth++;
+            else if (c === ")" && depth > 0) depth--;
+          }
+          return depth;
+        };
+        for (const m of matches(/Text\(\s*"([^"\n]*)"(\.uppercased\(\s*\))?\s*\)/, code)) {
+          const text = m[2] ? m[1].toUpperCase() : m[1];
+          if (/[a-z]/.test(text) || (text.match(/[A-Z]/g) || []).length < 3) continue;
+          // The modifier chain is the rest of the Text line plus the lines
+          // that follow it starting with a dot; it stops at the first line
+          // that is not a modifier, so a later view cannot lend its spacing.
+          const rest = code.slice(m.index + m[0].length, m.index + m[0].length + 600);
+          const lines = rest.split("\n");
+          let chain = cutAtSibling(lines[0]);
+          let depth = parenDepth(chain);
+          for (let i = 1; i < lines.length; i++) {
+            // A modifier argument can span lines: while its parentheses are
+            // open, keep consuming lines through the closing delimiter
+            // before asking whether the next line starts a modifier, so
+            // `.tracking(\n 2\n)` still counts.
+            if (depth > 0 || /^\s*\./.test(lines[i])) {
+              chain += `\n${lines[i]}`;
+              depth = parenDepth(chain);
+            } else break;
+          }
+          // A chain that also has .textCase(.uppercase) is already reported
+          // once by the loop above; reporting here too would double-count.
+          if (/\.textCase\(\s*\.uppercase\s*\)/.test(chain)) continue;
+          // Every spacing call in the chain counts, not just the first, and
+          // only a complete numeric argument counts: `tracking(0.5)
+          // .kerning(2)` flags, while `tracking(2 * 0)` is an expression,
+          // not a value of 2 (#702).
+          const spacings = [...chain.matchAll(/\.(?:tracking|kerning)\(\s*(\d+(?:\.\d+)?)\s*\)/g)];
+          if (spacings.some((s) => +s[1] >= 1)) hits.push(m.index);
+        }
       }
       const capsText = (m) => {
         const open = code.lastIndexOf("Text(", m.index);

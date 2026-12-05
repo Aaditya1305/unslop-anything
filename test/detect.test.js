@@ -4836,6 +4836,53 @@ Widget quiet2() => Text('FAQ');`,
   );
 });
 
+test("tracked-caps-label catches SwiftUI caps and .uppercased() labels with tracking (issue #551)", () => {
+  const findings = (src) => scanSource(src, "Header.swift")
+    .filter((f) => f.rule === "tracked-caps-label").map((f) => f.line);
+
+  // The issue's repro: a literal already in capitals, and .uppercased().
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .font(.caption)\n  .tracking(2)\n'), [1]);
+  assert.deepStrictEqual(findings('Text("Overview".uppercased())\n  .font(.caption)\n  .tracking(2)\n'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .font(.caption)\n  .kerning(1.5)\n'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(2)'), [1]);
+  // Near misses stay quiet: fewer than three capitals, sentence case, a
+  // spacing below 1, and no spacing at all.
+  assert.deepStrictEqual(findings('Text("OK").tracking(2)'), []);
+  assert.deepStrictEqual(findings('Text("Overview").tracking(2)'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(0.5)'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW")'), []);
+  assert.deepStrictEqual(findings('Text("OK".uppercased()).tracking(2)'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .tracking(0.5)\n  .kerning(2)\n'), [1]);
+  assert.deepStrictEqual(findings('VStack { Text("OVERVIEW"); Text("Details").tracking(2) }\n'), []);
+  // The existing .textCase(.uppercase) case still reports once per line,
+  // even when the literal is already in capitals.
+  assert.deepStrictEqual(findings('Text("Overview")\n  .textCase(.uppercase)\n  .tracking(2)\n'), [2]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").textCase(.uppercase).tracking(2)'), [1]);
+});
+
+test("tracked-caps-label keeps SwiftUI spacing to the matched Text only (issue #702)", () => {
+  const findings = (src) => scanSource(src, "Header.swift")
+    .filter((f) => f.rule === "tracked-caps-label").map((f) => f.line);
+
+  // A sibling view on the same line must not lend its spacing, while the
+  // Text's own spacing on that line still counts.
+  assert.deepStrictEqual(findings('VStack { Text("OVERVIEW"); Text("x").tracking(2) }'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(2); Text("x").tracking(2)'), [1]);
+  // A modifier argument can span lines; the chain continues after the
+  // closing delimiter, and a multiline value below 1 stays quiet.
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .tracking(\n    2\n  )\n'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .tracking(\n    2\n  )\n  .font(.caption)\n'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW")\n  .tracking(\n    0.5\n  )\n'), []);
+  // Every spacing call in the chain counts, not just the first.
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(0.5).kerning(2)'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").kerning(2).tracking(0.5)'), [1]);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(0.5).kerning(0.5)'), []);
+  // An expression is not its numeric prefix.
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(2 * 0)'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(2 + 0)'), []);
+  assert.deepStrictEqual(findings('Text("OVERVIEW").tracking(2)'), [1]);
+});
+
 test("tracked-caps-label checks SwiftUI kerning, tracking and the spacing threshold (issue #571)", () => {
   const findings = (...modifiers) => scanSource(
     ['Text("Overview")', ...modifiers.map((modifier) => `    ${modifier}`)].join("\n"),
