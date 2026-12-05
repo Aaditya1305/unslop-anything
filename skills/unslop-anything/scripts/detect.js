@@ -2542,6 +2542,30 @@ const rules = [
       // name can span lines (Inter\n Tight is Inter Tight), so its whitespace
       // is collapsed. --font-family is a custom property, not a declaration.
       for (const m of matches(/(?<![\w-])font-family\s*:\s*("[^"\n]*"|'[^'\n]*'|[^,;{}"'<>]*)/, code)) add(m[1].replace(/!\s*important\s*$/i, "").replace(/\s+/g, " "), m.index);
+      // The `font` shorthand carries the family after the size and the optional
+      // line-height: `font: italic 600 1rem/1.4 "Inter Variable", sans-serif` (#715).
+      // Without a size (`font: inherit`, `font: var(--font-body)`) it names no family.
+      // font-family, font-size and --font are not this declaration.
+      const sizeToken = "(?:[\\d.]+(?:px|pt|pc|em|rem|ex|ch|vw|vh|vmin|vmax|%|cm|mm|in|q)|xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)";
+      // The line-height may be a function: font: 16px/calc(1 + .2) Inter.
+      const shorthandFamily = new RegExp(`(?:^|\\s)${sizeToken}(?:\\s*\\/\\s*(?:[^\\s,(]+(?:\\([^)]*\\))?))?\\s+([^\\n]+)`, "i");
+      for (const m of matches(/(?<![\w-])font\s*:\s*((?:[^;{}<>"']|"[^"\n]*"|'[^'\n]*')*)/, code)) {
+        const value = m[1].replace(/!\s*important\s*$/i, "").trim();
+        if (/^var\(/i.test(value)) continue;
+        const size = shorthandFamily.exec(value);
+        if (!size) continue;
+        // The first family only: a quoted name ends at its own quote, and an unquoted one
+        // at a comma or at the quote that closes an inline style. Runs of spaces collapse,
+        // so `Inter   Variable` is the same family as `Inter Variable`.
+        const rest = size[1].trim();
+        const quote = rest[0] === '"' || rest[0] === "'" ? rest[0] : "";
+        const close = quote ? rest.indexOf(quote, 1) : -1;
+        // A quoted name keeps its own spacing: "Inter   Variable" is not "Inter Variable".
+        const family = (quote && close !== -1
+          ? rest.slice(0, close + 1)
+          : (quote ? rest : rest.split(",")[0].split('"')[0].split("'")[0]).replace(/\s+/g, " ")).trim();
+        if (family) add(family, m.index);
+      }
       // A --font-* custom property (--font-display: "Fraunces") names a family the
       // page uses through var(). --font-family is excluded, as above, and so are
       // size, weight and similar tokens (--font-size-base: 16px) (#477).
