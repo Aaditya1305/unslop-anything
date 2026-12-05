@@ -3310,6 +3310,17 @@ const rules = [
         web: /\bswipeBackEnabled\s*:\s*false\b/,
       }[stack];
       const hits = [...matches(re, code)].map((m) => m.index);
+      // Issue #720: catching KEYCODE_BACK in onKeyDown/onKeyUp is the same deprecated Back takeover.
+      if (stack === "kotlin") {
+        const keyHandler = /\boverride\s+fun\s+onKey(?:Down|Up)\s*\([^(){}]*\)\s*:\s*Boolean\s*(?:=[^{}=;\n]*)?\{/g;
+        let m;
+        while ((m = keyHandler.exec(code))) {
+          const end = closeOf(code, m.index + m[0].length - 1);
+          if (/\bKEYCODE_BACK\b/.test(code.slice(m.index, end))) hits.push(m.index);
+          keyHandler.lastIndex = Math.max(keyHandler.lastIndex, end);
+        }
+        hits.sort((a, b) => a - b);
+      }
       // Issue #639: per outlet, swipeGesture false in JSX, Angular (also inline templates in .ts)
       // and Vue/HTML. Only on Ionic's router outlet and nav; other components may share the name.
       if (stack === "js" || stack === "web") {
