@@ -1771,6 +1771,30 @@ test("gradient-text flags Flutter text painted with a gradient shader (issue #14
   assert.ok(Date.now() - wideStart < 200, `took ${Date.now() - wideStart} ms`);
 });
 
+test("gradient-text flags an Android TextView painted with a gradient shader (issue #623)", () => {
+  const lines = (src) => scanSource(src, "Title.kt", { kind: "mobile" }).filter((f) => f.rule === "gradient-text").map((f) => f.line);
+  assert.deepStrictEqual(lines("binding.title.paint.shader = LinearGradient(0f, 0f, width, 0f, start, end, Shader.TileMode.CLAMP)\n"), [1]);
+  assert.deepStrictEqual(lines("titleView.paint.shader = LinearGradient(0f, 0f, width, 0f, start, end, Shader.TileMode.CLAMP)\n"), [1]);
+  assert.deepStrictEqual(lines("titleView.paint.shader = RadialGradient(cx, cy, radius, start, end, Shader.TileMode.CLAMP)\n"), [1]);
+  assert.deepStrictEqual(lines("titleView.paint.shader = SweepGradient(cx, cy, start, end)\n"), [1]);
+  // A qualified class name and a safe-call chain to the view.
+  assert.deepStrictEqual(lines("titleView.paint.shader = android.graphics.LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), [1]);
+  assert.deepStrictEqual(lines("val w = 1f\nbinding?.title?.paint.shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), [2]);
+  // A chain split over lines, or with spaces around a dot, is reported at its first line.
+  assert.deepStrictEqual(lines("binding.title\n    .paint\n    .shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), [1]);
+  assert.deepStrictEqual(lines("titleView.paint .shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), [1]);
+  // Quiet: a custom View's own paint draws a surface (a ring, a chart), not text.
+  assert.deepStrictEqual(lines("override fun onDraw(canvas: Canvas) {\n  paint.shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n}\n"), []);
+  assert.deepStrictEqual(lines("this.paint.shader = SweepGradient(cx, cy, start, end)\n"), []);
+  assert.deepStrictEqual(lines("this\n    .paint.shader = SweepGradient(cx, cy, start, end)\n"), []);
+  assert.deepStrictEqual(lines("val w = width\npaint.shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), []);
+  assert.deepStrictEqual(lines("this@RingView.paint.shader = SweepGradient(cx, cy, start, end)\n"), []);
+  assert.deepStrictEqual(lines("ringPaint.shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), []);
+  // Quiet: clearing the shader, and the same text in a comment.
+  assert.deepStrictEqual(lines("textView.paint.shader = null\n"), []);
+  assert.deepStrictEqual(lines("// titleView.paint.shader = LinearGradient(0f, 0f, w, 0f, a, b, Shader.TileMode.CLAMP)\n"), []);
+});
+
 test("gradient-text flags a SwiftUI gradient masked by text (issue #558)", () => {
   const lines = (src) => scanSource(src, "Hero.swift", { kind: "mobile" }).filter((f) => f.rule === "gradient-text").map((f) => f.line);
   const g = "LinearGradient(colors: [.purple, .pink], startPoint: .leading, endPoint: .trailing)";
