@@ -5393,8 +5393,11 @@ const rules = [
       const hits = [];
       const edge = (i) => /[<>"`{}]/.test(code[i]) || (code[i] === "'" && !proseApostrophe(code, i));
       const answered = /\b(?:check(?:ing)?|contact|reach out|reload|refresh|restart|reconnect|(?:sign|log) (?:back in|in again)|go back|your (?:changes|work|data|draft|files?|progress) (?:is|are|was|were|has|have|will)|nothing (?:was|is|has been) lost|because|server|connection|offline|network|internet|timed out|expired|maintenance)\b/i;
+      // "There was a problem" and "Something odd happened" are the same dead end, but only as a
+      // UI string: the lookbehind keeps a sentence in prose ("If there was a problem, we log it")
+      // out of it.
       // Include "Something has gone wrong" and "Something's gone wrong" (#822).
-      for (const m of matches(/\b(?:wh)?oops\b|something(?: went| has gone|['\u2019]s gone) wrong|\boh no\b|\buh[- ]?oh\b|\ban (?:unexpected |unknown )?error (?:has )?occurred\b/i, code)) {
+      for (const m of matches(/\b(?:wh)?oops\b|something(?: went| has gone|['\u2019]s gone) wrong|\boh no\b|\buh[- ]?oh\b|\ban (?:unexpected |unknown )?error (?:has )?occurred\b|(?<=[>"'`{]\s{0,3})There was a problem\b|(?<=[>"'`{]\s{0,3})Something odd happened\b/i, code)) {
         // Skip internal messages in log calls and error constructors.
         if (insideLogCall(code, m.index, stack)) continue;
         let start = m.index;
