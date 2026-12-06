@@ -4544,8 +4544,18 @@ const rules = [
       for (const m of matches(/["'`][^"'`\n]{0,300}["'`]/, code)) {
         const c = m[0];
         if (!/\brounded-(?:md|lg|xl|2xl|3xl|full)\b/.test(c)) continue;
-        if (!/\bbg-(?:[a-z]+-(?:50|100)|[a-z]+(?:-\d{3})?\/(?:5|10|15|20)|primary\/\d+|accent)\b/.test(c)) continue;
-        if (!/\b(?:size|h|w)-(?:8|9|10|11|12|14)\b/.test(c)) continue;
+        // The scale names the tint and the size, so the same square written with
+        // arbitrary values is the same tile: size-[40px] is what size-10 draws,
+        // and bg-[#6366f1]/10 is the faint wash the /5../20 stops describe.
+        const tinted =
+          /\bbg-(?:[a-z]+-(?:50|100)|[a-z]+(?:-\d{3})?\/(?:5|10|15|20)|primary\/\d+|accent)\b/.test(c) ||
+          /(?<![\w-])bg-\[[^\]\s"'`]+\]\/(?:5|10|15|20)(?![\w-])/.test(c);
+        if (!tinted) continue;
+        // 32-56px is the size-8..size-14 band, as the native branches read 28-56.
+        const sized =
+          /\b(?:size|h|w)-(?:8|9|10|11|12|14)\b/.test(c) ||
+          /(?<![\w-])(?:size|h|w)-\[(?:3[2-9]|4\d|5[0-6])px\](?![\w-])/.test(c);
+        if (!sized) continue;
         if (!/\b(?:items-center|place-items-center|justify-center)\b/.test(c)) continue;
         hits.push(m.index);
       }
