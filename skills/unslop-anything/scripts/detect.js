@@ -4424,7 +4424,15 @@ const rules = [
           const opacity = /\.withOpacity\(\s*(\d*\.?\d+)\s*\)/.exec(c);
           const values = /\.withValues\([^)]*?\balpha:\s*(\d*\.?\d+)/.exec(c);
           const alpha = /\.withAlpha\(\s*(\d+)\s*\)/.exec(c);
-          if ((opacity && inRange(+opacity[1], 0.05, 0.2)) || (values && inRange(+values[1], 0.05, 0.2)) || (alpha && inRange(+alpha[1], 13, 51))) hits.push(m.index);
+          // Pale swatches (shade50/100 or [50]/[100]) and Material 3 container roles are the same tint without alpha (issue #847).
+          const paleSwatch = (value) => /\bColors\.(?!grey\b|blueGrey\b)\w+\s*(?:\.shade(?:50|100)\b|\[\s*(?:50|100)\s*\])/.test(value);
+          let swatch = paleSwatch(c);
+          const container = /(?:\bcolorScheme\s*\.\s*|\bColorScheme\s*\.\s*of\s*\([^)]*\)\s*\.\s*)(?:primary|secondary|tertiary)Container\b/.test(c);
+          const opacityOverride = opacity || values || alpha;
+          const tinted = opacityOverride
+            ? (opacity && inRange(+opacity[1], 0.05, 0.2)) || (values && inRange(+values[1], 0.05, 0.2)) || (alpha && inRange(+alpha[1], 13, 51))
+            : swatch || container;
+          if (tinted) hits.push(m.index);
         }
         return hits;
       }
