@@ -8309,6 +8309,22 @@ test("status-dot stays quiet for larger round elements and non-round shapes", ()
   assert.strictEqual(dots('<span className="w-[40px] h-[40px] rounded-full" />', "a.tsx"), 0);
 });
 
+test("status-dot catches an Android oval drawable sized as a dot in XML (issue #723)", () => {
+  const lines = (src, file = "bg_status_dot.xml") => scanSource(src, file).filter((f) => f.rule === "status-dot").map((f) => f.line);
+
+  // The View-system dot: an oval <shape> whose <size> is square and 3dp..12dp, reported on the <shape> line.
+  assert.deepStrictEqual(lines('<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">\n  <size android:width="8dp" android:height="8dp" />\n  <solid android:color="#22C55E" />\n</shape>\n'), [1]);
+  // Endpoints are inclusive, and attribute order does not matter.
+  assert.deepStrictEqual(lines('<shape android:shape="oval">\n  <size android:width="3dp" android:height="3dp" />\n</shape>\n'), [1]);
+  assert.deepStrictEqual(lines('<shape android:shape="oval">\n  <size android:height="12dp" android:width="12dp" />\n</shape>\n'), [1]);
+
+  // Neighbours stay quiet: an avatar placeholder, an 8dp rectangle, an oval that fills its view, and an 8dp x 4dp ellipse.
+  assert.deepStrictEqual(lines('<shape android:shape="oval">\n  <size android:width="40dp" android:height="40dp" />\n  <solid android:color="#D4D4D8" />\n</shape>\n'), []);
+  assert.deepStrictEqual(lines('<shape android:shape="rectangle">\n  <size android:width="8dp" android:height="8dp" />\n</shape>\n'), []);
+  assert.deepStrictEqual(lines('<shape android:shape="oval">\n  <solid android:color="#22C55E" />\n</shape>\n'), []);
+  assert.deepStrictEqual(lines('<shape android:shape="oval">\n  <size android:width="8dp" android:height="4dp" />\n</shape>\n'), []);
+});
+
 test("status-dot reads a Flutter circle's width from its own widget, not a spacer next to it (issue #726)", () => {
   const lines = (src) => scanSource(src, "author_row.dart").filter((f) => f.rule === "status-dot").map((f) => f.line);
   const avatar = "  Container(\n    width: 40,\n    height: 40,\n    decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.grey),\n  ),\n";

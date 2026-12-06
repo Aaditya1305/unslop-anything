@@ -3151,6 +3151,27 @@ const rules = [
           scanTaggedCss(0, code.length, 0);
         }
       }
+      if (stack === "xml") {
+        // An Android oval drawable sized as a dot is the same dot in the View system (#723).
+        const budget = { spent: 0 };
+        const sizeAttr = (tag, name) => {
+          const a = new RegExp(`\\bandroid:${name}\\s*=\\s*"(\\d+(?:\\.\\d+)?)dp"`).exec(tag);
+          return a ? +a[1] : NaN;
+        };
+        for (const m of matches(/<shape(?=[\s/>])/, code)) {
+          if (budget.spent > SCAN_BUDGET) break;
+          const end = budgetedTagEnd(code, m.index + m[0].length, budget);
+          const tag = code.slice(m.index, end + 1);
+          if (!/\bandroid:shape\s*=\s*"oval"/.test(tag) || /\/\s*>$/.test(tag)) continue;
+          const close = code.indexOf("</shape>", end + 1);
+          if (close === -1) continue;
+          const size = /<size(?=[\s/>])[^>]*>/.exec(code.slice(end + 1, close));
+          if (!size) continue;
+          const w = sizeAttr(size[0], "width");
+          if (!small(w) || w !== sizeAttr(size[0], "height")) continue;
+          hits.push(m.index);
+        }
+      }
       if (stack === "swift") {
         for (const m of matches(/\bCircle\(\)/, code)) {
           const f = /^[\s\S]{0,200}?\.frame\(\s*width:\s*(\d+(?:\.\d+)?)\s*,\s*height:\s*(\d+(?:\.\d+)?)/.exec(code.slice(m.index, m.index + 260));
