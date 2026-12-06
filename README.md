@@ -151,7 +151,7 @@ Flags, ignore comments, `.unslop-anything/config.json`, what it skips and a CI e
 The composite action runs the detector on a pull request without an `npx` step of your own. It fails the job with the detector's own exit code, and writes the report to the job summary:
 
 ```yaml
-- uses: erkamyaman/unslop-anything@main
+- uses: erkamyaman/unslop-anything@v3.5.0
   with:
     path: src
     fail-on: noticeable   # critical | noticeable | minor
@@ -159,7 +159,7 @@ The composite action runs the detector on a pull request without an `npx` step o
     sarif: unslop.sarif   # optional, for upload-sarif
 ```
 
-The action runs the detector from the ref you pin, so pin a release tag once one ships `action.yml` to keep the rules fixed. `path` takes one or more folders, space separated, and defaults to `.`.
+The action runs the detector from the tag you pin, so the rules only change when you move the tag. `path` takes one or more folders, space separated, and defaults to `.`.
 
 ## What it won't do
 
