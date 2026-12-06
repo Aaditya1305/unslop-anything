@@ -6843,8 +6843,13 @@ test("template-theme catches Nuxt and SvelteKit starter leftovers (issue #397)",
   // SvelteKit's demo theme property.
   assert.deepStrictEqual(rulesFor(":root {\n  --color-theme-1: #ff3e00;\n  --color-theme-2: #4075a6;\n}\n", "app.css"), ["template-theme"]);
 
-  // Svelte's orange on its own, and a component that only starts with the name, stay quiet.
+  // Angular CLI's starter page: the headline and the --red-to-pink-to-purple-* variables.
+  assert.deepStrictEqual(rulesFor('<div class="content" role="main">\n  <h1>Hello, {{ title }}</h1>\n  <p>Congratulations! Your app is running. 🎉</p>\n</div>\n', "app.component.html"), ["template-theme"]);
+  assert.deepStrictEqual(rulesFor(":root {\n  --red-to-pink-to-purple-vertical-gradient: linear-gradient(180deg, #ff0000 0%, #ff00ff 100%);\n}\n", "app.component.css"), ["template-theme"]);
+
+  // Svelte's orange on its own, a brand variable of the same shape, and a component that only starts with the name, stay quiet.
   assert.deepStrictEqual(rulesFor(".badge { color: #ff3e00; }\n", "app.css"), []);
+  assert.deepStrictEqual(rulesFor(":root { --brand-purple: #7c3aed; }\n", "brand.css"), []);
   assert.deepStrictEqual(rulesFor("<template>\n  <NuxtWelcomeBanner />\n</template>\n", "app.vue"), []);
   assert.deepStrictEqual(rulesFor("<template>\n  <nuxt-welcome-banner />\n</template>\n", "app.vue"), []);
 });
