@@ -3702,7 +3702,9 @@ const rules = [
     find({ code, stack }) {
       if (stack === "swift") {
         if (macOnlySwift(code)) return [];
-        const hits = [...matches(/\.system\(\s*size:|\.custom\(\s*"[^"]*"\s*,\s*(?:size:\s*[\d.]+\s*\)|fixedSize:)/, code)].map((m) => m.index);
+        // The name may be an identifier or a member chain, not only a literal:
+        // `.custom(AppFont.semibold, size: 17)` is a fixed size too (issue #719).
+        const hits = [...matches(/\.system\(\s*size:|\.custom\(\s*(?:"[^"]*"|[\w.]+)\s*,\s*(?:size:\s*[\d.]+\s*\)|fixedSize:)/, code)].map((m) => m.index);
         if (!/UIFontMetrics|adjustsFontForContentSizeCategory/.test(code)) {
           // Issue #459: italic and monospaced system fonts take a fixed size too.
           // Issue #792: `UIFont` may be dropped when the type is known (`.systemFont(ofSize:`), but not after NSFont.
