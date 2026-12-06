@@ -454,8 +454,9 @@ function skipSwiftRawString(text, i) {
 // mistaken for ordinary quote delimiters.
 function stringLiterals(code, stack) {
   const literals = [];
+  let swiftIdentifier = false;
   const quoteStart = (i) =>
-    (stack === "dart" && dartRawQuote(code, i)) || (!proseApostrophe(code, i) && (code[i] === '"' || code[i] === "'" || code[i] === "`"));
+    (stack === "dart" && dartRawQuote(code, i)) || (!proseApostrophe(code, i) && (code[i] === '"' || code[i] === "'" || (code[i] === "`" && stack !== "swift")));
 
   const rawHashes = (i) => {
     if (stack !== "swift" || code[i] !== '"') return 0;
@@ -490,6 +491,17 @@ function stringLiterals(code, stack) {
   while (i < code.length) {
     const top = frames[frames.length - 1];
     const c = code[i];
+    if (stack === "swift" && (!top || top.closer === undefined)) {
+      if (c === "`") {
+        swiftIdentifier = !swiftIdentifier;
+        i++;
+        continue;
+      }
+      if (swiftIdentifier) {
+        i++;
+        continue;
+      }
+    }
     if (!top) {
       if (stack === "xml" && c === "<") {
         xmlInTag = true;
@@ -2520,6 +2532,40 @@ function maskStrings(code, stack) {
   return blankLiterals(code, stack);
 }
 
+function skipSpaces(text, i) {
+  while (i < text.length && /\s/.test(text[i])) i++;
+  return i;
+}
+
+// Blank the bodies of LazyVStack, LazyHStack, LazyVGrid and LazyHGrid so their rows do not count (issue #844).
+function withoutLazyBodies(text, budget = { spent: 0 }) {
+  const lazy = /\bLazy[VH](?:Stack|Grid)\b/g;
+  const out = text.split("");
+  let skippedUntil = 0;
+  for (let m; (m = lazy.exec(text)); ) {
+    if (m.index < skippedUntil) continue;
+    const nameEnd = m.index + m[0].length;
+    let open = skipSpaces(text, text[nameEnd] === "`" ? nameEnd + 1 : nameEnd);
+    // The content closure can also be passed inside the initializer's arguments.
+    if (text[open] === "(") {
+      const end = closeIndex(text, open);
+      budget.spent += (end < 0 ? text.length : end) - open;
+      if (budget.spent > SCAN_BUDGET || end < 0) break;
+      for (let i = open; i < end; i++) if (out[i] !== "\n") out[i] = " ";
+      skippedUntil = end;
+      open = skipSpaces(text, end);
+    }
+    if (open < skippedUntil || text[open] !== "{") continue;
+    const close = closeOf(text, open);
+    budget.spent += close - open;
+    if (budget.spent > SCAN_BUDGET) break;
+    for (let i = open + 1; i < close; i++) if (out[i] !== "\n") out[i] = " ";
+    skippedUntil = close;
+    lazy.lastIndex = close;
+  }
+  return out.join("");
+}
+
 function blankLiterals(code, stack, closedOnly = false) {
   const masked = code.split("");
   for (const literal of stringLiterals(code, stack)) {
@@ -3490,28 +3536,34 @@ const rules = [
       }
       let spent = 0;
       if (stack === "swift") {
+        const swiftCode = blankLiterals(code, stack);
         // A ForEach straight inside ScrollView lays out in an implicit stack (issue #555).
         // A head runs to the first `{` or newline, and every `ScrollView` before that stop gets the same
         // answer, so the search resumes at the stop instead of rereading the line from each one (#611).
         const head = /\bScrollView\b/g;
         const stop = /[{\n]/g;
         const body = /\{\s*(VStack|ForEach)\b/y;
-        for (let h; (h = head.exec(code)); ) {
+        for (let h; (h = head.exec(swiftCode)); ) {
           if (spent > SCAN_BUDGET) break;
           stop.lastIndex = head.lastIndex;
-          const s = stop.exec(code);
+          const s = stop.exec(swiftCode);
           if (!s) break;
           head.lastIndex = s.index;
           if (s[0] !== "{") continue;
           body.lastIndex = s.index;
-          const b = body.exec(code);
+          const b = body.exec(swiftCode);
           if (!b) continue;
           head.lastIndex = body.lastIndex;
-          if (b[1] === "ForEach" && /\.horizontal\b/.test(code.slice(h.index, body.lastIndex))) continue;
+          if (b[1] === "ForEach" && /\.horizontal\b/.test(swiftCode.slice(h.index, body.lastIndex))) continue;
           const open = s.index;
-          const close = closeOf(code, open);
+          const close = closeOf(swiftCode, open);
           spent += close - open;
-          if (/\bForEach\b/.test(code.slice(open, close))) hits.push(h.index);
+          // A ForEach inside a nested lazy stack or grid is built on demand, so it does not count (issue #844).
+          const lazyBudget = { spent: 0 };
+          const rows = withoutLazyBodies(swiftCode.slice(open, close), lazyBudget);
+          spent += lazyBudget.spent;
+          if (spent > SCAN_BUDGET) break;
+          if (/\bForEach\b/.test(rows)) hits.push(h.index);
         }
       }
       if (stack === "kotlin") {
