@@ -10012,6 +10012,15 @@ test("fixed-text-size catches Flutter textScaleFactor and TextScaler.linear at 1
   ]) assert.deepStrictEqual(lines(src), [], src);
 });
 
+test("fixed-text-size reads adjustsFontForContentSizeCategory = false", () => {
+  const rulesFor = (src) => scanSource(src, "Label.swift", { kind: "mobile" }).map((f) => f.rule);
+  assert.deepStrictEqual(rulesFor("label.adjustsFontForContentSizeCategory = false\nlabel.font = UIFont.systemFont(ofSize: 12)\n"), ["fixed-text-size"]);
+  // The opt-in keeps the file exempt, as before.
+  assert.deepStrictEqual(rulesFor("label.adjustsFontForContentSizeCategory = true\nlabel.font = UIFont.systemFont(ofSize: 12)\n"), []);
+  assert.deepStrictEqual(rulesFor("label.font = UIFont.systemFont(ofSize: 12)\n"), ["fixed-text-size"]);
+  assert.deepStrictEqual(rulesFor("badge.font = UIFontMetrics.default.scaledFont(for: .systemFont(ofSize: 11))\nbadge.adjustsFontForContentSizeCategory = false\n"), []);
+});
+
 test("fixed-text-size reads text-size-adjust: none in a stylesheet", () => {
   const rulesFor = (src, file = "app.css") => scanSource(src, file, { kind: "web" }).map((f) => f.rule);
   assert.deepStrictEqual(rulesFor("html { -webkit-text-size-adjust: none; }\n"), ["fixed-text-size"]);
