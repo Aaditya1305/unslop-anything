@@ -3315,10 +3315,61 @@ const rules = [
       // The tag reads share SCAN_BUDGET, and the blanked ranges are marked
       // first and applied in one pass, so many tags stay linear (#613).
       const plainSvg = /<(?:svg|g|path|circle|rect|line|polyline|polygon|ellipse|use|image|text|tspan|textPath|symbol|marker|defs|clipPath|mask|pattern)(?=[\s/>])/;
+      const dataLucide = new Map();
+      const lucideSvgs = new Set();
+      const stockLucide = /^(?:zap|rocket|shield|shield-check|trending-up|target|award|layers|cpu)$/;
+      const tagStartPattern = /<([A-Za-z][\w:.-]*)(?=[\s/>])/y;
+      const seenTags = new Set();
+      let attributeScan = 0;
+      const attributeCandidates = code.includes("data-lucide") ? matches(/\bdata-lucide\b/, code) : [];
+      let tagCursor = 0;
+      let activeTag = null;
+      for (const candidate of attributeCandidates) {
+        if (!activeTag || candidate.index < activeTag.start || candidate.index >= activeTag.end) {
+          activeTag = null;
+          while (tagCursor <= candidate.index) {
+            const start = code.indexOf("<", tagCursor);
+            if (start < 0 || start > candidate.index) {
+              tagCursor = candidate.index + 1;
+              break;
+            }
+            tagStartPattern.lastIndex = start;
+            const tag = tagStartPattern.exec(code);
+            if (!tag) {
+              tagCursor = start + 1;
+              continue;
+            }
+            const end = tagEnd(code, start + tag[0].length);
+            attributeScan += (end < 0 ? code.length : end) - start;
+            if (attributeScan > SCAN_BUDGET) break;
+            tagCursor = end < 0 ? code.length : end + 1;
+            if (end >= 0 && candidate.index < end) {
+              activeTag = { start, end, name: tag[1], attributesStart: start + tag[0].length };
+              break;
+            }
+          }
+        }
+        if (attributeScan > SCAN_BUDGET) break;
+        if (!activeTag || seenTags.has(activeTag.start)) continue;
+        seenTags.add(activeTag.start);
+        const { start, name, attributesStart } = activeTag;
+        const attrs = code.slice(attributesStart, activeTag.end);
+        const attribute = /([^\s=\/>\{\}]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+        for (let attr; (attr = attribute.exec(attrs)); ) {
+          const value = attr[2] ?? attr[3] ?? attr[4];
+          if (attr[1] === "data-lucide" && value && stockLucide.test(value)) {
+            const normalized = value.replace(/(?:^|-)([a-z])/g, (_, c) => c.toUpperCase());
+            dataLucide.set(start, normalized);
+            if (name.toLowerCase() === "svg") lucideSvgs.add(start);
+            break;
+          }
+        }
+      }
       const budget = { spent: 0 };
       let blanked = null;
       for (const m of matches(plainSvg, code)) {
         if (budget.spent > SCAN_BUDGET) break;
+        if (lucideSvgs.has(m.index)) continue;
         let kept = [];
         const keep = (open, close) => {
           if (/<[A-Za-z]/.test(code.slice(open, close))) kept.push([open, close]);
@@ -3359,11 +3410,13 @@ const rules = [
       const names = new Set();
       let first = -1;
       for (const m of matches(re, code)) {
-        if (first === -1) first = m.index;
         for (const specifier of m[1].split(",")) {
           const name = /^\s*(?:type\s+)?([\w$]+)/.exec(specifier)?.[1];
           const base = name && feature.exec(name)?.[1];
-          if (base) names.add(base);
+          if (base) {
+            names.add(base);
+            if (first === -1 || m.index < first) first = m.index;
+          }
         }
       }
       for (const literal of stringLiterals(code, stack)) {
@@ -3371,6 +3424,11 @@ const rules = [
         if (!name) continue;
         names.add(name.replace(/(?:^|-)([a-z])/g, (_, c) => c.toUpperCase()));
         if (first === -1 || literal.start < first) first = literal.start;
+      }
+      // Lucide's own HTML and CDN form, <i data-lucide="zap"> (issue #833).
+      for (const [index, name] of dataLucide) {
+        names.add(name);
+        if (first === -1 || index < first) first = index;
       }
       return names.size >= 3 ? [first] : [];
     },
