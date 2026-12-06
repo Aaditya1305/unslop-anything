@@ -4709,6 +4709,95 @@ test("hover-scale flags Motion whileHover translateY and quoted negative lengths
   }
 });
 
+test("hover-scale reads Vue v-motion hovered scale and lift (issue #751)", () => {
+  const linesFor = (src) =>
+    scanSource(`<template>\n${src}\n</template>\n`, "Card.vue", { kind: "web" })
+      .filter((f) => f.rule === "hover-scale").map((f) => f.line);
+
+  for (const src of [
+    '<div v-motion :hovered="{ scale: 1.05 }">Card</div>',
+    '<div v-motion :hovered="{ scale: 1.02 }">Card</div>',
+    '<div :hovered="{ opacity: 1, scale: 1.05 }" v-motion>Card</div>',
+    '<div v-motion="card" v-bind:hovered="{ y: -6 }">Card</div>',
+    "<div v-motion :hovered='{ translateY: -0.5 }'>Card</div>",
+    `<div v-motion :hovered="{ translateY: '-4px' }">Card</div>`,
+    `<div v-motion :hovered='{ "y": -4 }'>Card</div>`,
+    '<div v-motion :hovered="{ transition: { duration: 150 }, scale: 1.05 }">Card</div>',
+  ]) {
+    assert.deepStrictEqual(linesFor(src), [2], src);
+  }
+  assert.deepStrictEqual(linesFor('<div v-motion\n  :hovered="{ scale: 1.05 }">Card</div>'), [3]);
+
+  for (const src of [
+    '<div v-motion :hovered="{ scale: 1 }">Card</div>',
+    '<div v-motion :hovered="{ scale: 1.01 }">Card</div>',
+    '<div v-motion :hovered="{ scale: 0.95 }">Card</div>',
+    '<div v-motion :hovered="{ y: -0 }">Card</div>',
+    `<div v-motion :hovered="{ y: '-0px' }">Card</div>`,
+    '<div v-motion :hovered="{ translateY: 4 }">Card</div>',
+    '<div v-motion :hovered="{ translateX: -4 }">Card</div>',
+    '<div v-motion :tapped="{ scale: 0.95 }">Card</div>',
+    '<div :hovered="{ scale: 1.05 }">Card</div>',
+    '<div v-motion></div><div :hovered="{ scale: 1.05 }">Card</div>',
+    '<div title="v-motion" :hovered="{ scale: 1.05 }">Card</div>',
+    `<div v-motion title=':hovered="{ scale: 1.05 }"'>Card</div>`,
+    '<div data-v-motion :hovered="{ scale: 1.05 }">Card</div>',
+    '<div v-motion :hovered="{ transition: { y: -6 } }">Card</div>',
+    `<div v-motion :hovered="{ label: 'scale: 1.05' }">Card</div>`,
+    '<div v-motion :hovered="variant">Card</div>',
+  ]) {
+    assert.deepStrictEqual(linesFor(src), [], src);
+  }
+});
+
+test("hover-scale uses the final Vue hovered property value (issue #751)", () => {
+  const rulesFor = (object) =>
+    scanSource(`<template><div v-motion :hovered="${object}">Card</div></template>`, "Card.vue", { kind: "web" })
+      .filter((f) => f.rule === "hover-scale").map((f) => f.rule);
+  for (const object of [
+    "{ scale: 1.05, scale: 1 }",
+    "{ scale: 1.05, 'scale': 1 }",
+    "{ y: -4, y: 0 }",
+    "{ translateY: -4, translateY: 4 }",
+    "{ scale: 1.05, scale: dynamicScale }",
+  ]) assert.deepStrictEqual(rulesFor(object), [], object);
+  for (const object of [
+    "{ scale: 1, scale: 1.05 }",
+    "{ y: 0, y: -4 }",
+    "{ scale: 1.05, scale: 1, y: -4 }",
+    "{ scale: 1.05, y: -4, y: 0 }",
+    "{ y: -4, y: 0, translateY: -2 }",
+  ]) assert.deepStrictEqual(rulesFor(object), ["hover-scale"], object);
+});
+
+test("hover-scale reads complete Vue hovered decimal and exponent literals (issue #751)", () => {
+  const rulesFor = (object) =>
+    scanSource(`<template><div v-motion :hovered="${object}">Card</div></template>`, "Card.vue", { kind: "web" })
+      .filter((f) => f.rule === "hover-scale").map((f) => f.rule);
+  for (const object of [
+    "{ scale: 1.05e0 }",
+    "{ scale: 2. }",
+    "{ scale: 102e-2 }",
+    "{ scale: 1.02E+0 }",
+    "{ y: -4e0 }",
+    "{ y: -2. }",
+    "{ translateY: -.5e1 }",
+    "{ translateY: '-1e-2px' }",
+    "{ y: '-2.px' }",
+  ]) assert.deepStrictEqual(rulesFor(object), ["hover-scale"], object);
+  for (const object of [
+    "{ scale: 1.01e0 }",
+    "{ scale: 1.05 * 0 }",
+    "{ scale: 2. + 0 }",
+    "{ scale: 1.05e }",
+    "{ y: -4e0 * 0 }",
+    "{ y: -0e2 }",
+    "{ y: -0. }",
+    "{ y: 4e0 }",
+    "{ translateY: '-0e2px' }",
+  ]) assert.deepStrictEqual(rulesFor(object), [], object);
+});
+
 test("hover-scale reads Chakra UI and Panda CSS _hover transforms (issue #782)", () => {
   const lines = (src) =>
     scanSource(src, "PlanCard.tsx", { kind: "web" }).filter((f) => f.rule === "hover-scale").map((f) => f.line);
