@@ -10110,6 +10110,33 @@ test("invented-stat matches figures with a currency sign (issue #641)", () => {
   assert.deepStrictEqual(hits("<span>Save $10K</span>\n", "Banner.tsx"), []);
 });
 
+test("invented-stat counts billions written with B, like 1.2B and $4.5B (issue #825)", () => {
+  const hits = (code, file = "Stats.tsx") =>
+    scanSource(code, file, { kind: "web" })
+      .filter((f) => f.rule === "invented-stat")
+      .map((f) => f.line);
+  const src = [
+    "export const Stats = () => (",
+    "  <dl>",
+    "    <dt>Requests served</dt><dd>1.2B</dd>",
+    "    <dt>Payments processed</dt><dd>$4.5B</dd>",
+    "    <dt>Events a day</dt><dd>10B+</dd>",
+    "    <dt>Users</dt><dd>10M+</dd>",
+    "  </dl>",
+    ");",
+    "export const stats = [",
+    '  { label: "Rows indexed", value: "2B+" },',
+    '  { label: "Teams", value: "50K+" },',
+    "];",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(hits(src), [3, 4, 5, 6, 10, 11]);
+  // Near misses stay quiet: an apartment number and B2B are not billions.
+  assert.deepStrictEqual(hits("<p>Apt 4B</p>\n"), []);
+  assert.deepStrictEqual(hits("<p>B2B</p>\n"), []);
+  assert.deepStrictEqual(hits('const x = { value: "B2B" };\n', "x.ts"), []);
+});
+
 test("invented-stat matches a falling delta written with a minus (issue #826)", () => {
   const hits = (code, file, opts = { kind: "web" }) =>
     scanSource(code, file, opts)
