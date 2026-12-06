@@ -5582,6 +5582,7 @@ const rules = [
         // aria-label is already exempt above.
         if (typeVal === "hidden" || typeVal === "submit") continue;
         if (/\{\s*\.\.\./.test(tag)) continue;
+        if (/\s\[(?:attr\.)?id\]\s*=/.test(tag)) continue;
         const id = /[\s:]id\s*=\s*("[^"]+"|'[^']+'|\{[^{}]+\})/.exec(tag);
         if (id && labelledBy.has(attrValue(id[1]))) continue;
         if (wrapped.some(([start, close]) => m.index > start && m.index < close)) continue;

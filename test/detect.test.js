@@ -3971,8 +3971,11 @@ test("placeholder-label reads Angular [placeholder] and [attr.placeholder] bindi
     '<input type="hidden" [placeholder]="hint" />',
     '<input type="submit" [placeholder]="hint" />',
     '<mat-form-field><mat-label>Email</mat-label><input [attr.placeholder]="hint" /></mat-form-field>',
+    '<input class="date-input" [id]="inputId()" [placeholder]="placeholder()" />',
+    '<input [attr.id]="fieldId" [placeholder]="hint" />',
   ].join("\n");
   assert.deepStrictEqual(lines(quiet, "profile.component.html"), []);
+  assert.deepStrictEqual(lines('<input id="email" [placeholder]="hint" />\n<input [placeholder]="hint" data-[id]="x" />', "login.component.html"), [1, 2]);
 });
 
 test("placeholder-label accepts Angular ARIA label bindings (issue #638)", () => {
