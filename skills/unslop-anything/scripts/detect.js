@@ -2818,6 +2818,56 @@ const rules = [
           if (isGlowValue(namedCallArgument(dart, open + 1, close - 1, colorArg).trim(), stack)) hits.push(m.index);
         }
       }
+      // React Native's boxShadow array of objects (#837): one object with a glow color and a blur is a glow.
+      if (stack === "js" || stack === "web") {
+        const unknownShadowValue = Symbol("unknown shadow value");
+        const staticShadowProperties = (object, depth = 0) => {
+          const text = object.trim();
+          if (depth > 16 || text[0] !== "{" || closeIndex(text, 0) !== text.length) return null;
+          const properties = new Map();
+          for (const rawProperty of expressionItems(text, 1, text.length - 1)) {
+            const property = rawProperty.trim();
+            if (property.startsWith("...")) {
+              let spread = property.slice(3).trim();
+              while (spread[0] === "(" && closeIndex(spread, 0) === spread.length) spread = spread.slice(1, -1).trim();
+              const spreadProperties = staticShadowProperties(spread, depth + 1);
+              if (spreadProperties) {
+                for (const [key, value] of spreadProperties) properties.set(key, value);
+              } else {
+                // Preserve unknown overrides through nested spreads; later own properties still win.
+                properties.set("color", unknownShadowValue);
+                properties.set("blurRadius", unknownShadowValue);
+              }
+              continue;
+            }
+            const key = /^(?:(["'])(color|blurRadius)\1|(color|blurRadius))\s*:\s*/.exec(property);
+            if (key) properties.set(key[2] || key[3], property.slice(key[0].length).trim());
+          }
+          return properties;
+        };
+
+        for (const m of matches(/\bboxShadow\s*:\s*\[/, code)) {
+          const close = closeIndex(code, m.index + m[0].length - 1);
+          if (close < 0) continue;
+          const arrayOpen = m.index + m[0].length - 1;
+          for (const rawEntry of expressionItems(code, arrayOpen + 1, close - 1)) {
+            const entry = rawEntry.trim();
+            const properties = staticShadowProperties(entry);
+            if (!properties) continue;
+            const blurText = properties.get("blurRadius") || "";
+            if (blurText === unknownShadowValue || properties.get("color") === unknownShadowValue) continue;
+            const blur = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.exec(blurText);
+            let colorText = properties.get("color") || "";
+            while (colorText[0] === "(" && closeIndex(colorText, 0) === colorText.length) colorText = colorText.slice(1, -1).trim();
+            const color = /^(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)$/.exec(colorText);
+            const colorValue = color?.[1] ?? color?.[2] ?? color?.[3];
+            if (blur && Number.isFinite(+blur[0]) && +blur[0] > 0 && colorValue !== undefined && !colorValue.includes("${") && isGlowValue(colorValue, stack)) {
+              hits.push(m.index);
+              break;
+            }
+          }
+        }
+      }
       return hits;
     },
   },

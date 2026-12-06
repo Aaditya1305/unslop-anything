@@ -4184,6 +4184,50 @@ test("glow-shadow flags boxShadow and textShadow in JS style objects (#251)", ()
   assert.deepStrictEqual(scanSource(`<div style={{ boxShadow: "0 1px 2px rgba(0, 0, 0, 0.1)", color: "#7c3aed" }} />\n`, "a.tsx").filter((f) => f.rule === "glow-shadow"), []);
 });
 
+test("glow-shadow flags a React Native boxShadow array of objects with a glow color and blur (#837)", () => {
+  // Issue #837 repro: the flag lands on the boxShadow line, like the string form.
+  const card = [
+    "const styles = StyleSheet.create({",
+    "  card: {",
+    '    boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 24, color: "#7C3AED" }],',
+    "  },",
+    "});",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(scanSource(card, "ProCard.tsx").map((f) => [f.rule, f.line]), [["glow-shadow", 3]]);
+  assert.deepStrictEqual(
+    scanSource(`<View style={{ boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 20, spreadDistance: 2, color: "rgba(124, 58, 237, 0.6)" }] }} />\n`, "a.tsx").map((f) => f.rule),
+    ["glow-shadow"],
+  );
+  assert.deepStrictEqual(
+    scanSource("const shadow = {\n  boxShadow: [\n    { offsetX: 0, offsetY: 0, blurRadius: 24, color: \"#7C3AED\" },\n  ],\n};\n", "a.ts").map((f) => [f.rule, f.line]),
+    [["glow-shadow", 2]],
+  );
+  // Quiet: a neutral color, no blur, and blurRadius 0 (a hard edge).
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 12, color: "rgba(0, 0, 0, 0.15)" }] };\n`, "a.ts"), []);
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ offsetX: 0, offsetY: 0, color: "#7C3AED" }] };\n`, "a.ts"), []);
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, color: "#7C3AED" }] };\n`, "a.ts"), []);
+  // Only direct, complete values on each array entry count; nested objects are not shadows.
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ style: { blurRadius: 24, color: "#7C3AED" } }] };\n`, "a.ts"), []);
+  // Expressions are not complete numeric or color literals.
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ color: "#7C3AED", blurRadius: 24 * 0 }] };\n`, "a.ts"), []);
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ color: "#7C3AED" || "black", blurRadius: 24 }] };\n`, "a.ts"), []);
+  // Later own properties override nested spread values.
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ ...{ color: "#7C3AED", blurRadius: 24 }, color: "black", blurRadius: 0 }] };\n`, "a.ts"), []);
+  // An unknown override remains unknown when it is carried through nested object spreads.
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ ...{ color: "#7C3AED", blurRadius: 24, ...props } }] };\n`, "a.ts"), []);
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ ...{ ...{ color: "#7C3AED", blurRadius: 24, ...props } } }] };\n`, "a.ts"), []);
+  // Explicit values after an unknown spread still win.
+  assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ ...{ ...props, color: "#7C3AED", blurRadius: 24 } }] };\n`, "a.ts").map((f) => f.rule), ["glow-shadow"]);
+  // Complete positive JavaScript numeric literals include exponent and trailing-dot forms.
+  for (const blur of ["1e1", "24.", "2.4E+1", ".5e1"]) {
+    assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ color: "#7C3AED", blurRadius: ${blur} }] };\n`, "a.ts").map((f) => f.rule), ["glow-shadow"], blur);
+  }
+  for (const blur of ["0e10", "1e309", "24 * 0"]) {
+    assert.deepStrictEqual(scanSource(`const s = { boxShadow: [{ color: "#7C3AED", blurRadius: ${blur} }] };\n`, "a.ts"), [], blur);
+  }
+});
+
 test("hover-scale flags Tailwind arbitrary scale values of 1.02 and above", () => {
   const rulesFor = (src) => scanSource(src, "a.tsx").map((f) => f.rule);
   // The issue's example line, plus the group- prefix variant.
