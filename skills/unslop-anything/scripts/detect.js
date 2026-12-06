@@ -1890,6 +1890,45 @@ function enclosingDartWidth(dart, index, budget) {
   return null;
 }
 
+function typeArgumentsEnd(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "<") depth++;
+    else if (text[i] === ">" && text[i - 1] !== "-") {
+      if (--depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+// The trailing lambda of an effect or remember call runs code and draws no rows (issue #845).
+function blankEffectBlocks(text) {
+  const effect = /(?<![\w$.])(?:androidx\.compose\.runtime\.)?(LaunchedEffect|DisposableEffect|SideEffect|remember)\b/g;
+  const out = text.split("");
+  for (let m; (m = effect.exec(text)); ) {
+    let i = m.index + m[0].length;
+    while (/\s/.test(text[i] ?? "")) i++;
+    if (m[1] === "remember" && text[i] === "<") {
+      const end = typeArgumentsEnd(text, i);
+      if (end < 0) continue;
+      i = end;
+      while (/\s/.test(text[i] ?? "")) i++;
+    }
+    // Compose's SideEffect takes only its effect lambda. A call with arguments
+    // before a trailing lambda may be an unrelated user composable of that name.
+    if (m[1] === "SideEffect" && text[i] === "(") continue;
+    if (text[i] === "(") {
+      i = closeOf(text, i);
+      while (/\s/.test(text[i] ?? "")) i++;
+    }
+    if (text[i] !== "{") continue;
+    const end = closeOf(text, i);
+    for (let k = i + 1; k < end; k++) if (out[k] !== "\n") out[k] = " ";
+    effect.lastIndex = end;
+  }
+  return out.join("");
+}
+
 // `text` with every nested { ... } blanked (newlines kept), so a scan of an
 // object body sees only its top-level keys. Pass "(" to blank argument lists instead.
 function topLevelOnly(text, opener = "{") {
@@ -3608,7 +3647,7 @@ const rules = [
           const bodyEnd = closeOf(code, bodyOpen);
           spent += bodyEnd - bodyOpen;
           // a loop in an argument list, like onClick = { ... }, draws no rows (issue #721)
-          const rows = topLevelOnly(blankLiterals(code.slice(bodyOpen, bodyEnd), stack), "(");
+          const rows = topLevelOnly(blankEffectBlocks(blankLiterals(code.slice(bodyOpen, bodyEnd), stack)), "(");
           // forEachIndexed is the same loop with an index (issue #469), and repeat(n) { } builds n rows (issue #748);
           // the (n) is blanked above, so repeat reads as the name followed by its lambda.
           if (/\.forEach(?:Indexed)?\b|\bfor\s|(?<![.\w])repeat\s*\{/.test(rows)) hits.push(m.index);
