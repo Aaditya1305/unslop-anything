@@ -2369,6 +2369,32 @@ test("welcome-back catches a plain Welcome with a name and greetings without a c
   }
 });
 
+test("welcome-back catches a name wrapped in an inline element after the comma (issue #828)", () => {
+  const lines = (src, file = "Home.tsx") =>
+    scanSource(src, file, { kind: "web" }).filter((f) => f.rule === "welcome-back").map((f) => f.line);
+
+  // A bold, italic or span-wrapped name after the comma counts, as in JSX and Vue.
+  for (const [src, file] of [
+    ["export const A = ({ user }) => <h1>Welcome back, <strong>{user.firstName}</strong></h1>;\n", "Home.tsx"],
+    ["export const B = ({ user }) => <h1>Hello, <span className=\"font-semibold\">{user.firstName}</span>!</h1>;\n", "Home.tsx"],
+    ["<template>\n  <h1>Welcome back, <b>{{ user.name }}</b></h1>\n</template>\n", "Home.vue"],
+  ]) {
+    assert.deepStrictEqual(lines(src, file).length, 1, src);
+  }
+
+  // The element holds prose, not a name: stays quiet.
+  assert.deepStrictEqual(lines("<p>Welcome back, <Link href=\"/changes\">see what changed</Link></p>\n"), [], "Link near miss");
+  assert.deepStrictEqual(lines('<h1>Hello, <span title=">">{user.name}</span>!</h1>\n').length, 1, "quoted > in opening tag");
+  assert.deepStrictEqual(lines('<h1>Hello, <span\n  title={count > 1 ? "many" : "one"}>{user.name}</span>!</h1>\n').length, 1, "multiline expression attribute");
+  assert.deepStrictEqual(lines("<h1>Hello, <span>Sarah!</span></h1>\n").length, 1, "punctuation inside wrapper");
+  assert.deepStrictEqual(lines("<h1>Hello, <span>{name} 👋 </span></h1>\n").length, 1, "emoji inside wrapper");
+  assert.deepStrictEqual(lines("<h1>Hello, <span>{{ user.name }}\n !</span></h1>\n").length, 1, "Vue braces and whitespace inside wrapper");
+  assert.deepStrictEqual(lines("<h1>Hello, {pickName(user, <span>Sam</span>)}!</h1>\n").length, 1, "wrapper-like tag inside name expression");
+  assert.deepStrictEqual(lines("<h1>Welcome back, <span>{user.name}</span> we have updated the team page.</h1>\n"), [], "prose after close tag");
+  assert.deepStrictEqual(lines("<h1>Welcome back, <span-notice>{user.name}</span-notice></h1>\n"), [], "partial element name");
+  assert.deepStrictEqual(lines("<h1>Welcome back, <span>World</span></h1>\n"), [], "generic greeting word in inline tag");
+});
+
 test("XML ignore comments work", () => {
   const src = '<resources>\n  <!-- unslop-anything-ignore template-theme -->\n  <color name="purple_500">#6200EE</color>\n</resources>\n';
   assert.deepStrictEqual(scanSource(src, "colors.xml"), []);
