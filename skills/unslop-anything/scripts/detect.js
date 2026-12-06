@@ -5362,6 +5362,19 @@ const rules = [
         if (covers("*", rule) || rule.parts.every((s) => /:not\((?:[^)]*,)?\s*:focus-visible\s*(?:,[^)]*)?\)/.test(s) || covers(focusTarget(s), rule))) continue;
         hits.push(at);
       }
+      // A Tailwind v3 project keeps component classes in `@apply`, and the
+      // at-rule removes the focus ring like the same classes in a class string
+      // (issue #706). Each line is judged on its own, by the same rule.
+      for (const m of matches(/(?<![\w-])@apply\b[^;{}\n]*\boutline-(?:none|hidden|0)\b[^;{}\n]*/g, code)) {
+        const open = code.lastIndexOf("{", m.index);
+        const close = code.indexOf("}", m.index);
+        const sel = code.slice(code.lastIndexOf("}", open) + 1, open);
+        const applied = [...code.slice(open + 1, close === -1 ? undefined : close).matchAll(/@apply\b([^;{}\n]*)/g)].map((a) => a[1]).join(" ");
+        if (keepsFocusStyle(applied)) continue;
+        if (/:focus/.test(sel) && /(?<![\w:-])(?:ring|border|shadow|outline)-(?!none\b|0\b|hidden\b|offset)/.test(applied)) continue;
+        const at = m[0].search(/\boutline-(?:none|hidden|0)\b/);
+        hits.push(m.index + at);
+      }
       return hits;
     },
   },

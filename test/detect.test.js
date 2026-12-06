@@ -3252,6 +3252,24 @@ test("focus-removed treats Tailwind's outline-0 like outline-none (issue #283)",
   assert.deepStrictEqual(rulesFor('<input className="focus:outline-2 focus:outline-offset-0" />\n'), []);
 });
 
+test("focus-removed reads a Tailwind @apply line like a class string (issue #706)", () => {
+  const lines = (src, file = "app.css") => scanSource(src, file).filter((f) => f.rule === "focus-removed").map((f) => f.line);
+  // Issue #706 repro:
+  assert.deepStrictEqual(lines(".btn {\n  @apply rounded-md px-4 py-2 focus:outline-none;\n}\n"), [2]);
+  assert.deepStrictEqual(lines(".btn {\n  @apply rounded-md px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500;\n}\n"), []);
+  // A removal is still a removal when the same line also carries ring-0.
+  assert.deepStrictEqual(lines(".card {\n  @apply focus:outline-none focus:ring-0;\n}\n"), [2]);
+  assert.deepStrictEqual(lines(".card {\n  @apply outline-none;\n}\n", "theme.scss"), [2]);
+  assert.deepStrictEqual(lines(".card {\n  @apply focus-visible:outline-hidden;\n}\n", "theme.pcss"), [2]);
+  assert.deepStrictEqual(lines(".card {\n  @apply outline-none focus-visible:ring-2 focus-visible:ring-offset-2;\n}\n"), []);
+  // Near misses: widths and offsets do not remove the ring, and a line without an outline class is not read.
+  assert.deepStrictEqual(lines(".btn {\n  @apply outline outline-2 outline-offset-2;\n}\n"), []);
+  assert.deepStrictEqual(lines(".btn {\n  @apply rounded-md px-4;\n}\n"), []);
+  // A <style> block in a Vue file is read the same way.
+  const vue = '<template><button class="btn">Save</button></template>\n<style>\n.btn {\n  @apply focus:outline-none;\n}\n</style>\n';
+  assert.deepStrictEqual(lines(vue, "Button.vue"), [4]);
+});
+
 test("focus-removed treats focus:ring-0 and focus:shadow-none as removals, not replacements (issue #398)", () => {
   const lines = (src, file = "Form.tsx") => scanSource(src, file).filter((f) => f.rule === "focus-removed").map((f) => f.line);
   // Issue #398 repro:
