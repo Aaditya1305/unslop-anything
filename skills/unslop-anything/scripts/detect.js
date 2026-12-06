@@ -4385,12 +4385,15 @@ const rules = [
         // shadcn/ui colors a blob with a theme token, bg-primary/20 (#712). The surface tokens
         // (background, muted, card, secondary...) are neutral and stay quiet.
         // Gradient blobs carry their color in from-/via-/to- stops behind bg-gradient-to-*,
-        // bg-linear-to-* or bg-radial (#852).
+        // bg-linear-to-* or bg-radial (#852). An arbitrary color is the same paint:
+        // bg-[#8b5cf6]/30 is purple, and a gray or near-white hex stays quiet the way bg-gray-500 does.
         const solidColor = /(?<![\w-])bg-(?:(?!(?:gray|slate|zinc|neutral|stone|opacity)-)[a-z]+-\d{2,3}|primary|destructive)(?:\/\d+)?(?![\w-])/.test(c);
         const gradientColor =
           /(?<![\w-])bg-(?:(?:gradient|linear)-to-[a-z]+|radial(?:-\[[^\]]+\])?)(?![\w-])/.test(c) &&
           /(?<![\w-])(?:from|via|to)-(?:(?!(?:gray|slate|zinc|neutral|stone|opacity)-)[a-z]+-\d{2,3}|primary|destructive)(?:\/\d+)?(?![\w-])/.test(c);
-        if (!solidColor && !gradientColor) continue;
+        const arbitraryColor = [...matches(/(?<![\w-])bg-\[([^\]\s"'`]+)\](?:\/\d+)?(?![\w-])/g, c)]
+          .some((m) => hexColors(m[1].replace(/_/g, " "), "css").some(isSaturated));
+        if (!solidColor && !gradientColor && !arbitraryColor) continue;
         hits.push(m.index);
       }
       // Plain CSS (#574): position absolute/fixed, full radius, filter:blur >= 40px,

@@ -9685,6 +9685,16 @@ test("decorative-blob reads shadcn theme colors like bg-primary/20 (issue #712)"
   assert.deepStrictEqual(blobLines(blob("bg-primary/20", "blur-sm")), []);
 });
 
+test("decorative-blob reads an arbitrary Tailwind background color", () => {
+  const rulesFor = (src) => scanSource(src, "a.tsx").map((f) => f.rule);
+  assert.deepStrictEqual(rulesFor('<div className="absolute h-72 w-72 rounded-full bg-[#8b5cf6] blur-3xl" />\n'), ["decorative-blob"]);
+  assert.deepStrictEqual(rulesFor('<div className="absolute h-72 w-72 rounded-full bg-[#8b5cf6]/30 blur-3xl" />\n'), ["decorative-blob"]);
+  // A gray or near-white hex is a neutral surface, and the other parts are still required.
+  assert.deepStrictEqual(rulesFor('<div className="absolute h-72 w-72 rounded-full bg-[#9ca3af]/30 blur-3xl" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<div className="absolute h-72 w-72 rounded-full bg-[#ffffff]/10 blur-3xl" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<div className="absolute h-72 w-72 rounded-full bg-[#8b5cf6]" />\n'), []);
+});
+
 test("decorative-blob flags gradient-colored blobs like bg-gradient-to-tr from-sky-400 (issue #852)", () => {
   const blobLines = (src) =>
     scanSource(src, "Hero.tsx", { kind: "web" }).filter((f) => f.rule === "decorative-blob").map((f) => f.line);
