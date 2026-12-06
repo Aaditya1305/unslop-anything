@@ -2155,6 +2155,11 @@ test("welcome-back fires with or without '!'", () => {
   assert.deepStrictEqual(scanSource("const title = `Welcome back, ${name}`;\n", "a.ts").map((f) => f.rule), ["welcome-back"]);
   // A two-word name after the comma still counts.
   assert.deepStrictEqual(scanSource("<Text>Welcome back, Mary Jane</Text>\n", "a.tsx").map((f) => f.rule), ["welcome-back"]);
+  // A comma inside a name expression is not a comma-form greeting separator.
+  assert.deepStrictEqual(
+    scanSource("<h1>Welcome back ${formatName(first, world)}</h1>\n", "a.tsx").map((f) => f.rule),
+    ["welcome-back"],
+  );
 });
 
 test("welcome-back catches time-of-day and hello greetings (issue #406)", () => {
@@ -2231,6 +2236,12 @@ test("welcome-back catches a plain Welcome with a name and greetings without a c
     ["<h1>{`Hey ${name}`}</h1>\n", "Home.tsx"],
     ['Text("Hello \\(user.name)")\n', "HomeView.swift"],
     ["<h1>Welcome {user.firstName}</h1>\n", "Home.tsx"],
+    ["<h1>Welcome back {user.firstName}</h1>\n", "Home.tsx"],
+    ["<h1>Good morning {user.firstName}</h1>\n", "Home.tsx"],
+    ["<h1>{`Good evening ${name}`}</h1>\n", "Home.tsx"],
+    ["<h1>{`Good ${timeOfDay} ${name}`}</h1>\n", "Home.tsx"],
+    ['Text("Good morning \\(user.name)")\n', "HomeView.swift"],
+    ['Text("Welcome back $name")\n', "Home.kt"],
     ['Text("Hi $name 👋🏽")\n', "Home.kt"],
     ["Text('Hey $name!')\n", "home.dart"],
   ]) {
@@ -2245,6 +2256,9 @@ test("welcome-back catches a plain Welcome with a name and greetings without a c
     "<h1>Hi there</h1>\n",
     "<p>Hello world</p>\n",
     "<p>Hi Sarah</p>\n",
+    "<h1>Welcome back to Acme</h1>\n",
+    "<h1>Good morning team</h1>\n",
+    "<h1>Good morning</h1>\n",
     'console.log(`Welcome, ${user.name}`);\n',
     'console.log(`Hi ${user.name}`);\n',
   ]) {
