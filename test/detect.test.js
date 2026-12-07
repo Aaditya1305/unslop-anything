@@ -3250,6 +3250,44 @@ test("clickable-div requires both an interactive role and tabIndex on div/span/l
   assert.deepStrictEqual(rulesFor('<div role="button" tabindex="0" on:click={open}>Open</div>\n', "A.svelte"), []);
 });
 
+test("clickable-div counts composite widget roles like listbox and menu as interactive (issue #974)", () => {
+  const lines = (src) =>
+    scanSource(src, "Menu.tsx", { kind: "web" }).filter((f) => f.rule === "clickable-div").map((f) => f.line);
+
+  // A focusable composite widget with a key handler stays quiet, like role="button".
+  for (const role of ["listbox", "menu", "menubar", "tablist", "radiogroup", "tree", "treegrid", "grid", "gridcell"]) {
+    const src = `<div role="${role}" tabIndex={0} onClick={() => pick()} onKeyDown={() => pick()}>A</div>\n`;
+    assert.deepStrictEqual(lines(src), [], role);
+  }
+  // A brace inside a quoted value does not open an expression, so the role and tabIndex
+  // between two such values are still this element's own.
+  assert.deepStrictEqual(lines('<div title="{" role="button" tabIndex={0} onClick={open} data-close="<}" />\n'), []);
+  // A role written as an expression keeps its value, even with a generic type in it.
+  assert.deepStrictEqual(
+    lines('<div role={"button" as React.ComponentProps<"div">["role"]} tabIndex={0} onClick={open} />\n'),
+    [],
+  );
+  // Still reported: the same roles without tabIndex, roles that are not widgets, and data-role.
+  for (const src of [
+    '<div role="listbox" onClick={() => pick()}>A</div>\n',
+    '<div role="menu" onClick={() => pick()}>A</div>\n',
+    '<div role="list" tabIndex={0} onClick={() => pick()}>A</div>\n',
+    '<div role="group" tabIndex={0} onClick={() => pick()}>A</div>\n',
+    '<div role="presentation" tabIndex={0} onClick={() => pick()}>A</div>\n',
+    '<div data-role="menu" tabIndex={0} onClick={() => pick()}>A</div>\n',
+    // A role name that only starts with a widget role is not that role.
+    '<div role="menu-trigger" tabIndex={0} onClick={() => pick()}>A</div>\n',
+    // The role or tabIndex of an element passed in an attribute is not this element's.
+    '<div role="presentation" tabIndex={0} onClick={open} children={<div role="menu" />} />\n',
+    '<div role="menu" onClick={open} icon={<span tabIndex={0} />}>A</div>\n',
+    // Text in another attribute's value is not an attribute.
+    '<div role="menu" title="tabIndex=0" onClick={open} />\n',
+    '<div title="role=button" tabIndex={0} onClick={open} />\n',
+  ]) {
+    assert.deepStrictEqual(lines(src), [1], src);
+  }
+});
+
 test("clickable-div flags click handlers on table rows (issue #247)", () => {
   const lines = (src, file = "Orders.tsx") => scanSource(src, file).filter((f) => f.rule === "clickable-div").map((f) => f.line);
   const repro = [
