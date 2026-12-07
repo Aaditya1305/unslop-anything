@@ -4668,7 +4668,16 @@ const rules = [
       // MUI's `theme.transitions.create(...)` defaults to `["all"]` when called
       // with no properties, and also animates everything when passed `"all"` or
       // an array containing `"all"` (#650).
-      const first = matches(/\btransition-all\b|transition(?:-property|Property)?\s*(?:=["'`]|:\s*["'`]?)[^;{}"'`<>]{0,1000}?(?<![\w-])all(?![\w-])|(?<![\w-])transition:\s*["'`]?\s*(?:(?:ease(?:-in-out|-in|-out)?|linear(?:\([^)]*\))?|step-start|step-end|(?:cubic-bezier|steps)\([^)]*\)|allow-discrete|normal)\s+)*\d*\.?\d+m?s\b(?:\s+(?:(?:ease(?:-in-out|-in|-out)?|linear(?:\([^)]*\))?|step-start|step-end|(?:cubic-bezier|steps)\([^)]*\)|allow-discrete|normal)|\d*\.?\d+m?s\b))*\s*(?=[,;}"'`\n]|$)|\btransitions\s*\.\s*create\s*\(\s*(?:\)|(["'`])all\1(?=\s*[,)])|\[(?:[^\]]{0,500}?,)?\s*(["'`])all\2(?=\s*[,\]])[^\]]{0,500}?\](?=\s*[,)]))/, code).next();
+      // Tailwind's arbitrary `transition-[all]` and lists holding `all`, like
+      // `transition-[color,all]`, compile to `transition-property: all` (#978).
+      // The class value has to be closed within 500 characters, and `all` has
+      // to start an item (`(?<![^,\[])`), so `transition-[all-sorts]` and
+      // `transition-[background-color]` stay quiet while `transition-[all]`,
+      // `transition-[color,all]` and `transition-[all,var(--props)]` do not.
+      // `_?` covers Tailwind's underscore-for-space escape, as in
+      // `transition-[color,_all]`. Every step is bounded by the 500-character
+      // value, so an unclosed `transition-[` cannot scan to the end of the file.
+      const first = matches(/\btransition-all\b|(?<![\w-])transition-\[(?=[^\]\s"'`]{1,500}\])(?=[^\]\s"'`]{0,500}?(?<![^,\[])_?all_?(?=[,\]]))[^\]\s"'`]{1,500}\]|transition(?:-property|Property)?\s*(?:=["'`]|:\s*["'`]?)[^;{}"'`<>]{0,1000}?(?<![\w-])all(?![\w-])|(?<![\w-])transition:\s*["'`]?\s*(?:(?:ease(?:-in-out|-in|-out)?|linear(?:\([^)]*\))?|step-start|step-end|(?:cubic-bezier|steps)\([^)]*\)|allow-discrete|normal)\s+)*\d*\.?\d+m?s\b(?:\s+(?:(?:ease(?:-in-out|-in|-out)?|linear(?:\([^)]*\))?|step-start|step-end|(?:cubic-bezier|steps)\([^)]*\)|allow-discrete|normal)|\d*\.?\d+m?s\b))*\s*(?=[,;}"'`\n]|$)|\btransitions\s*\.\s*create\s*\(\s*(?:\)|(["'`])all\1(?=\s*[,)])|\[(?:[^\]]{0,500}?,)?\s*(["'`])all\2(?=\s*[,\]])[^\]]{0,500}?\](?=\s*[,)]))/, code).next();
       return first.done ? [] : [first.value.index];
     },
   },
