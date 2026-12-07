@@ -5665,7 +5665,10 @@ const rules = [
           if (expression.startsWith("...")) hasSpread = true;
         });
         // alt={undefined}, alt={null} and an alt of only whitespace render as no alt at all.
-        const altUndefined = /[\s:]alt\s*=\s*\{\s*(?:undefined|null)\s*\}/.test(tag) || /[\s:]alt\s*=\s*["']\s+["']/.test(tag);
+        // Only JSX, Svelte and Astro evaluate a brace expression: in plain HTML alt={undefined}
+        // is the literal text, and in Svelte a glued suffix (alt={undefined}Chart) makes a string.
+        const altUndefined = (evaluatesBraceAttrs && /[\s:]alt\s*=\s*\{\s*(?:undefined|null)\s*\}(?![\w])/.test(tag))
+          || /[\s:]alt\s*=\s*["']\s+["']/.test(tag);
         const hasAlt = (!altUndefined && /[\s:\[.]alt\]?\s*=/.test(stripped))
           || hasAltShorthand
           || hasSpread
@@ -5741,8 +5744,8 @@ const rules = [
         fieldBudget.spent += (close === -1 ? code.length : close) - tagClose;
         if (close === -1) continue;
         const body = code.slice(tagClose, close);
-        if (!/<(?:FormLabel|Field\.Label|mat-label)(?=[\s/>])/.test(body)) continue;
-        const fields = [...matches(/<(?:input|textarea|Input|Textarea)(?=[\s/>])/, body)].filter((f) => placeholderAttr.test(body.slice(f.index, tagEnd(body, f.index + f[0].length))));
+        if (!/<(?:FormLabel|Field\.Label|mat-label|InputLabel)(?=[\s/>])/.test(body)) continue;
+        const fields = [...matches(/<(?:input|textarea|Input|Textarea|Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea)(?=[\s/>])/, body)].filter((f) => placeholderAttr.test(body.slice(f.index, tagEnd(body, f.index + f[0].length))));
         if (fields.length === 1) wrapped.push([m.index, close]);
       }
       // A form item that carries its label as a prop labels the field inside it: antd's
@@ -5763,12 +5766,13 @@ const rules = [
       // Include Angular ARIA bindings (issue #638) and label props on UI components.
       const labelAttr = /(?:(?:v-bind:|:)?aria-label(?:ledby)?|\[attr\.aria-label(?:ledby)?\]|(label))\s*=/y;
       // shadcn/ui's <Input> and <Textarea> render a bare <input>/<textarea> (issue #495).
-      for (const m of matches(/<(?:input|textarea|Input|Textarea)(?=[\s/>])/, code)) {
+      for (const m of matches(/<(?:input|textarea|Input|Textarea|Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea)(?=[\s/>])/, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index, budget);
         const tag = code.slice(m.index, end === -1 ? undefined : end);
         if (!placeholderAttr.test(tag)) continue;
-        const component = /^<[IT]/.test(tag);
+        // Formik's <Field> / <FastField> render a real input and take a label prop.
+        const component = /^<[IT]/.test(tag) || /^<(?:Field(?:\.Input)?|FastField|NumberInput|PasswordInput|DateInput|TimeInput|Input\.(?:TextArea|Search)|TextareaAutosize|InputBase|OutlinedInput|FilledInput|InputTextarea)(?=[\s/>])/.test(tag);
         let labelled = false;
         let previous = "";
         walkTag(tag, m[0].length, (i, quote) => {
