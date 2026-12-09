@@ -92,6 +92,125 @@ test("template-punctuation flags meta joined by middle dots and arrows glued to 
   assert.deepStrictEqual(linesFor("template-punctuation", '<input type="password" value="••••">\n', "a.html"), []);
 });
 
+test("template-punctuation reads an arrow in its own span at the end of a label (issue #1027)", () => {
+  const flagged = [
+    ['<a href="/docs">Read the docs <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="#" className="text-sm font-semibold">Learn more <span aria-hidden="true">&rarr;</span></a>\n', "Hero.tsx", 1],
+    ['<button type="button">Continue <span aria-hidden="true">→</span></button>\n', "a.html", 1],
+    ['<a href="/docs">Read the docs <span>»</span></a>\n', "a.html", 1],
+    ['<a href="/docs">Open the app<span class="ml-1">↗</span></a>\n', "a.html", 1],
+    ['<Link href="/pricing">See pricing <span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
+    ['<NuxtLink to="/pricing">See pricing <span aria-hidden="true">&rarr;</span></NuxtLink>\n', "Hero.vue", 1],
+    ['<RouterLink to="/pricing">See pricing <span aria-hidden="true">→</span></RouterLink>\n', "Hero.vue", 1],
+    ['<Button onClick={go}>\n  Get started\n  <span aria-hidden="true">→</span>\n</Button>\n', "Hero.tsx", 2],
+    // The label in its own element, or with markup inside it.
+    ['<a href="/docs"><span>Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs">Read <strong>the docs</strong> <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A long opening tag, and visible text next to or named like hidden text.
+    [`<a href="/docs" class="${"px-4 ".repeat(100)}">Read docs <span aria-hidden="true">→</span></a>\n`, "a.html", 1],
+    ['<a href="/docs"><span class="not-sr-only">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs"><span data-note="sr-only">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs">Docs<span class="sr-only"> for the API</span> <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A class-like string in another attribute's value is not the element's class.
+    ['<a href="/docs"><span title="Example class=\'sr-only\'">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A ">" inside the arrow span's own attributes does not end its opening tag.
+    ['<a href="/docs">Read docs <span onClick={() => go()}>→</span></a>\n', "Hero.tsx", 1],
+    ['<a href="/docs">Read docs <span title="a > b">→</span></a>\n', "a.html", 1],
+    ['<Link href="/docs">Read docs{" "}<span aria-hidden="true">→</span></Link>\n', "Hero.tsx", 1],
+    // Character references count by the character they stand for.
+    ['<a href="/cafe">&Eacute;&#233; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/greek">&alpha;&beta; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/ru">&Pcy;&ocy; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/pl">&Lstrok;&oacute;d&zdot; <span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    // A closing tag inside an attribute value or an expression does not close the link.
+    ['<a href="/docs"><span title="</a>">Read docs</span><span aria-hidden="true">→</span></a>\n', "a.html", 1],
+    ['<a href="/docs">{"</a>"}Read docs <span aria-hidden="true">→</span></a>\n', "Hero.tsx", 1],
+    // Strings in an expression, a comparison before the link, and JSX in an attribute
+    // expression or a child expression are read as code, not as tags.
+    ['<a href="/docs">Read {"</a>" + suffix}<span aria-hidden="true">→</span></a>\n', "Hero.tsx", 1],
+    ["export default function C() {\n  const small = count<limit;\n  return <a href=\"/docs\">Docs <span aria-hidden=\"true\">→</span></a>;\n}\n", "Hero.tsx", 3],
+    ['<Wrapper content={<a href="/docs">Docs <span aria-hidden="true">→</span></a>} />\n', "Hero.tsx", 1],
+    ["const C = () => (\n  <div>{open && <a href=\"/docs\">Don't wait <span aria-hidden=\"true\">→</span></a>}</div>\n);\n", "Hero.tsx", 2],
+    ["const ids: Array<string> = [];\nconst f = <T,>(x: T) => x;\nexport const C = () => <Link href=\"/x\">See pricing <span aria-hidden=\"true\">→</span></Link>;\n", "Hero.tsx", 3],
+    ['<script>if (a<b && c>d) go();</script>\n<a href="/docs">Read docs <span aria-hidden="true">→</span></a>\n', "a.html", 2],
+    ['<template>\n  <a href="/docs">{{ label }} docs <span aria-hidden="true">→</span></a>\n</template>\n<script setup>\nconst ok = n<max;\n</script>\n', "Hero.vue", 2],
+  ];
+  for (const [src, file, line] of flagged) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, file), [line], src);
+  }
+  const quiet = [
+    // An icon-only link has no label to glue the arrow to.
+    '<a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next" aria-label="Next page">\n  <span aria-hidden="true">→</span>\n</a>\n',
+    // Text only a screen reader gets is not a visible label either.
+    '<a href="/next"><span class="sr-only">Next page</span><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next"><span className="sr-only">Next <b>page</b></span><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next"><span class=sr-only>Next page</span><span aria-hidden="true">→</span></a>\n',
+    // Label text of an earlier link on the same line belongs to that link.
+    '<a href="/docs">Docs</a> <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a>\n',
+    '<p>Next <a href="/next" aria-label="Next page"><span aria-hidden="true">→</span></a></p>\n',
+    // A span holding more than the arrow, or an arrow in the middle of a sentence.
+    '<a href="/docs">Docs <span class="badge">New</span></a>\n',
+    "<p>Lisbon <span>→</span> Porto in three hours</p>\n",
+    // Only whitespace, written as a character reference, before the arrow.
+    '<a href="/next">&nbsp;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&#x20;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&#160;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&ensp;&thinsp;&ZeroWidthSpace;<span aria-hidden="true">→</span></a>\n',
+    '<a href="/next">&raquo;&mdash;<span aria-hidden="true">→</span></a>\n',
+    // A stray closing tag does not borrow the label of a link that already closed.
+    '<a href="/docs">Docs</a>\n<span aria-hidden="true">→</span></a>\n',
+    // Markup inside an attribute value or a string child is not the opening tag.
+    '<a href="/next" title="<a>Next page"><span aria-hidden="true">→</span></a>\n',
+    '<a href="/next" aria-label="Next page">{"<a>Next"}<span aria-hidden="true">→</span></a>\n',
+  ];
+  for (const src of quiet) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "a.html"), [], src);
+  }
+  // A closing tag with no opener of its own does not borrow an earlier link's label.
+  const stray = '<a href="/docs">Docs <span aria-hidden="true">→</span></a>\n<span aria-hidden="true">→</span></a>\n';
+  assert.deepStrictEqual(linesFor("template-punctuation", stray, "a.html"), [1]);
+  // In code, tags inside a string or a comment are not markup.
+  for (const src of [
+    "const html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    "// <a href=\"/docs\">Docs <span>→</span></a>\n",
+    "/* <a href=\"/docs\">Docs <span>→</span></a> */\n",
+    // A generic arrow function's type parameters are not a tag.
+    "const id = <T extends unknown>(x: T) => x;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    // A property named default before "<" is a comparison, not export default.
+    "const small = obj.default<a && b>0;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "Hero.tsx"), [], src);
+  }
+  // A .ts file holds no JSX: a type assertion or a generic is not a tag either.
+  for (const src of [
+    "const id = <T>(x: T) => x;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+    "const v = <HTMLElement>el;\nconst html = '<a href=\"/docs\">Docs <span>→</span></a>';\n",
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, "util.ts"), [], src);
+  }
+  // An SVG title or description names the icon; it is not shown as a label.
+  assert.deepStrictEqual(linesFor("template-punctuation", '<a href="/next"><svg><title>Next</title><desc>Next page</desc></svg><span aria-hidden="true">→</span></a>\n', "a.html"), []);
+  // A brace that never closes in a template does not cost the links after it.
+  const unit = '<div><p>Some text {not closed</p><a href="/docs">Learn more <span aria-hidden="true">→</span></a></div>\n';
+  assert.strictEqual(linesFor("template-punctuation", unit.repeat(2000), "a.html").length, 2000);
+  // Template block tags such as {/if} or {{/each}} end where their brace closes.
+  const S = '<span aria-hidden="true">&rarr;</span>';
+  for (const [src, file, lines] of [
+    [`{#if a}\n<p>x</p>\n{/if}\n<a href="/">Read more ${S}</a>\n`, "a.svelte", [4]],
+    [`{#await p}\n<p>..</p>\n{:then v}\n<p>{v}</p>\n{/await}\n<a href="/">Read more ${S}</a>\n`, "a.svelte", [6]],
+    [`{#if a}<b>x</b>{/if}<a href="/x">Learn more ${S}</a>\n`, "a.svelte", [1]],
+    [`{{#each xs}}\n<a href="{{url}}">Read more ${S}</a>\n{{/each}}\n<a href="/">Docs ${S}</a>\n`, "a.hbs", [2, 4]],
+    // An Astro expression holds markup; JSX after export default is an element; a link
+    // in an attribute expression does not close the link around it.
+    [`{true && <a href="/docs">Docs ${S}</a>}\n`, "Hero.astro", [1]],
+    [`export default <a href="/docs">Docs ${S}</a>;\n`, "Hero.tsx", [1]],
+    [`const C = () => <a href="/docs">Docs <Wrapper content={<a href="/other">Other</a>} />${S}</a>;\n`, "Hero.tsx", [1]],
+  ]) {
+    assert.deepStrictEqual(linesFor("template-punctuation", src, file), lines, src);
+  }
+});
+
 test("placeholder-content reads the random avatar services", () => {
   const rulesFor = (src) => scanSource(src, "Team.tsx", { kind: "web" }).map((f) => f.rule);
   assert.deepStrictEqual(rulesFor('<img src="https://avatar.iran.liara.run/public" alt="" />\n'), ["placeholder-content"]);
