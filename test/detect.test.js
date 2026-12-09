@@ -5463,6 +5463,31 @@ test("sparkle-icon flags sparkle-derived SF Symbols but not words containing spa
   assert.deepStrictEqual(findings.map((f) => f.line), [5, 6, 7, 8, 9, 10, 11]);
 });
 
+test("sparkle-icon skips a Swift import of the Sparkle update framework (issue #1076)", () => {
+  const sparkle = (src, file) => scanSource(src, file).filter((f) => f.rule === "sparkle-icon").map((f) => f.line);
+  const updater = [
+    "import SwiftUI",
+    "import Sparkle",
+    "@_exported import Sparkle",
+    "@testable import Sparkle",
+    "  import Sparkle // updates",
+    "",
+    "let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)",
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(sparkle(updater, "UpdaterController.swift"), []);
+  // A long block comment between import and the module name does not hide the import.
+  assert.deepStrictEqual(sparkle(`import /* ${"x".repeat(300)} */ Sparkle\n`, "Updater.swift"), []);
+  // Swift 6 access-level imports.
+  assert.deepStrictEqual(sparkle("public import Sparkle\ninternal import Sparkle\n@preconcurrency private import Sparkle\n", "Updater.swift"), []);
+  // A long line of Sparkle names, none of them an import, still reports.
+  assert.deepStrictEqual(sparkle(`let icons = [${"Sparkle, ".repeat(2000)}]\n`, "Icons.swift"), [1]);
+  // Real sparkle icons keep reporting, in Swift and in an import from an icon package.
+  assert.deepStrictEqual(sparkle('import Sparkle\n\nImage(systemName: "sparkles")\n', "AskButton.swift"), [3]);
+  assert.deepStrictEqual(sparkle('import { Sparkle } from "lucide-react";\n', "AskButton.tsx"), [1]);
+  assert.deepStrictEqual(sparkle('import Sparkle from "./icons/Sparkle";\n', "AskButton.tsx"), [1]);
+});
+
 test("sparkle-icon ignores prose apostrophes but still scans later literals", () => {
   const doubleQuote = 'const view = <><p>Don\'t forget</p><Icon name="sparkles" /></>;';
   const singleQuote = "const view = <><p>Don't forget</p><Icon name='sparkles' /></>;";
