@@ -2164,6 +2164,24 @@ function closeIndex(text, open, regexes = false) {
   return -1;
 }
 
+// The text of a function defined in the file under `name`: function name(...) { ... },
+// const name = (...) => { ... } or an expression arrow up to the end of its statement.
+function handlerBody(code, name) {
+  const id = name.replace(/\$/g, "\\$");
+  const def = new RegExp(`(?<![\\w$.])(?:function\\s*\\*?\\s*${id}\\s*\\(|(?:const|let|var)\\s+${id}\\s*=)`).exec(code);
+  if (!def) return "";
+  const from = def.index + def[0].length;
+  const arrow = /^[^;{]*?=>\s*(?=[^\s{])/.exec(code.slice(from));
+  if (arrow) {
+    const rest = code.slice(from + arrow[0].length);
+    return rest.slice(0, rest.search(/[;\n]|$/));
+  }
+  const brace = code.indexOf("{", from);
+  if (brace < 0) return "";
+  const end = closeIndex(code, brace, true);
+  return end < 0 ? "" : code.slice(brace, end);
+}
+
 function closeOf(text, open) {
   const end = closeIndex(text, open);
   return end < 0 ? text.length : end;
@@ -6176,13 +6194,30 @@ const rules = [
     family: "accessibility",
     severity: "noticeable",
     stacks: ["js", "web"],
-    message: "Pinch zoom disabled in the viewport settings.",
-    fix: "Remove maximum-scale and user-scalable from the viewport. If inputs zoom on focus in iOS, give them a 16px font size instead.",
+    message: "Pinch zoom disabled, in the viewport settings or by cancelling Safari's gesture events.",
+    fix: "Remove maximum-scale and user-scalable from the viewport, and don't call preventDefault() on gesturestart or gesturechange. If inputs zoom on focus in iOS, give them a 16px font size instead.",
     find({ code }) {
       // Viewport keys and values ignore case, and browsers read user-scalable=false as no (issue #514).
       const viewport = matches(/(?<![\w-])(?:user-scalable\s*=\s*(?:no|false|0(?!\d))|maximum-scale\s*=\s*1(?:\.0+)?(?![\d.e]))/i, code);
       const props = matches(/userScalable:\s*false|maximumScale:\s*1(?:\.0+)?(?![\d.])/, code);
-      return [...viewport, ...props].map((m) => m.index).sort((a, b) => a - b);
+      // Safari on iOS ignores those viewport keys, so the copied way to stop pinch zoom is to cancel
+      // its gesture events on the page: document.addEventListener("gesturestart", (e) => e.preventDefault())
+      // (issue #1148). A listener that only watches the gesture leaves zoom alone.
+      // The handler is read without string contents (a logged "e.preventDefault()" is not a call),
+      // inline or as a function named in the same file: function stop(e) { e.preventDefault(); }.
+      const gestures = [];
+      const cancels = (text) => /\.\s*preventDefault\s*\(/.test(text);
+      let executable;
+      for (const m of matches(/(?<![\w$.])(?:document(?:\.body)?|window)\s*\.\s*addEventListener\s*\(\s*(["'`])gesture(?:start|change|end)\1\s*,/, code)) {
+        executable ??= blankLiterals(code, "js");
+        const open = code.indexOf("(", m.index + m[0].indexOf("addEventListener"));
+        const close = closeIndex(code, open, true);
+        if (close < 0) continue;
+        const call = executable.slice(open, close);
+        const named = /^\s*([A-Za-z_$][\w$]*)\s*[,)]/.exec(executable.slice(m.index + m[0].length, close + 1));
+        if (cancels(call) || (named && cancels(handlerBody(executable, named[1])))) gestures.push(m);
+      }
+      return [...viewport, ...props, ...gestures].map((m) => m.index).sort((a, b) => a - b);
     },
   },
   {
