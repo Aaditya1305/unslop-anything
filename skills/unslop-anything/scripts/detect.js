@@ -6837,7 +6837,10 @@ const rules = [
         const brace = m.index + m[0].length - 1;
         const end = closeIndex(code, brace);
         const body = code.slice(brace, end === -1 ? undefined : end);
-        if (/(?:^|[{;\s])(?:width|height|top|left|right|bottom|margin(?:-[a-z-]+)?|padding(?:-[a-z-]+)?)\s*:/.test(body)) hits.push(m.index);
+        // The keyframe branch reads the same layout properties as the transition branch (#1109).
+        // CSS property names are case-insensitive, so INSET: counts like inset:. A string value
+        // such as --label: "gap: 1rem" is not a declaration, so quoted text is blanked first.
+        if (/(?:^|[{;\s])(?:width|height|top|left|right|bottom|margin(?:-[a-z-]+)?|padding(?:-[a-z-]+)?|inset(?:-[a-z-]+)?|gap|grid-template-(?:rows|columns))\s*:/i.test(blankLiterals(body, stack))) hits.push(m.index);
       }
       return hits;
     },
