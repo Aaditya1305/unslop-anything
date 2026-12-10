@@ -1670,18 +1670,24 @@ function nestsRules(css) {
 
 // The innermost rules of a stylesheet, each with the @media and @container
 // conditions around it. `@media screen` is no condition for a focus ring.
-function styleRules(css) {
+// With includeOuter, also record the outer rules' own declaration ranges,
+// without counting declarations inside child rules.
+function styleRules(css, includeOuter = false) {
   const rules = [];
   const open = [];
   let from = 0;
   for (const m of matches(/[{};]/, css)) {
     if (m[0] === "{") {
-      if (open.length) open[open.length - 1].leaf = false;
+      if (open.length) {
+        const parent = open[open.length - 1];
+        parent.leaf = false;
+        if (includeOuter) (parent.segments ??= []).push([parent.segmentStart ?? parent.start, from]);
+      }
       const rawPrelude = css.slice(from, m.index);
       open.push({ prelude: rawPrelude.trim(), start: m.index + 1, leaf: true, at: from + rawPrelude.length - rawPrelude.trimStart().length });
     } else if (m[0] === "}") {
       const rule = open.pop();
-      if (rule && rule.leaf) {
+      if (rule && (rule.leaf || includeOuter)) {
         const conditions = open
           .map((block) => block.prelude.replace(/\s+/g, " "))
           // A container name and the text of a style query are case-sensitive.
@@ -1696,8 +1702,11 @@ function styleRules(css) {
         const enclosing = open.filter((block) => !block.prelude.startsWith("@"));
         const parents = enclosing.map((block) => block.prelude);
         const parentAt = enclosing.map((block) => block.at);
-        rules.push({ prelude: rule.prelude, start: rule.start, end: m.index, conditions, parents, parentAt });
+        const entry = { prelude: rule.prelude, start: rule.start, end: m.index, conditions, parents, parentAt };
+        if (includeOuter) entry.ranges = [...(rule.segments ?? []), [rule.segmentStart ?? rule.start, m.index]];
+        rules.push(entry);
       }
+      if (includeOuter && open.length) open[open.length - 1].segmentStart = m.index + 1;
     }
     from = m.index + 1;
   }
@@ -6594,10 +6603,28 @@ const rules = [
     id: "zoom-disabled",
     family: "accessibility",
     severity: "noticeable",
-    stacks: ["js", "web"],
-    message: "Pinch zoom disabled, in the viewport settings or by cancelling Safari's gesture events.",
-    fix: "Remove maximum-scale and user-scalable from the viewport, and don't call preventDefault() on gesturestart or gesturechange. If inputs zoom on focus in iOS, give them a 16px font size instead.",
-    find({ code }) {
+    stacks: ["js", "web", "css"],
+    message: "Pinch zoom disabled by viewport settings, cancelled Safari gestures, or page-wide touch-action.",
+    fix: "Remove maximum-scale and user-scalable from the viewport, don't cancel Safari's gesture events, and allow pinch-zoom in page-wide touch-action. If inputs zoom on focus in iOS, give them a 16px font size instead.",
+    find({ code, stack }) {
+      const hits = [];
+      // Issue #1196: detect only static touch-action restrictions on page-wide selectors.
+      for (const { text, offset } of stylesheets(code, stack)) {
+        if (!/touch-action/i.test(text)) continue;
+        const css = blankLiterals(blankComments(text, "css"), "css");
+        for (const rule of styleRules(css, true)) {
+          if (rule.parents.length || !splitCssValue(rule.prelude, ",").some((s) => /^(?:html|body|:root|\*)$/i.test(s))) continue;
+          for (const [start, end] of rule.ranges) {
+            const body = css.slice(start, end);
+            for (const m of matches(/(^\s*|;\s*)touch-action\s*:\s*([^;!]+?)\s*(?:!\s*important\s*)?(?=;|$)/i, body)) {
+              if (/^(?:none|pan-(?:x|left|right)(?:\s+pan-(?:y|up|down))?|pan-(?:y|up|down)(?:\s+pan-(?:x|left|right))?)$/i.test(m[2])) {
+                hits.push(offset + start + m.index + m[1].length);
+              }
+            }
+          }
+        }
+      }
+      if (stack === "css") return hits;
       // Viewport keys and values ignore case, and browsers read user-scalable=false as no (issue #514).
       const viewport = matches(/(?<![\w-])(?:user-scalable\s*=\s*(?:no|false|0(?!\d))|maximum-scale\s*=\s*1(?:\.0+)?(?![\d.e]))/i, code);
       const props = matches(/userScalable:\s*false|maximumScale:\s*1(?:\.0+)?(?![\d.])/, code);
@@ -6618,7 +6645,7 @@ const rules = [
         const named = /^\s*([A-Za-z_$][\w$]*)\s*[,)]/.exec(executable.slice(m.index + m[0].length, close + 1));
         if (cancels(call) || (named && cancels(handlerBody(executable, named[1])))) gestures.push(m);
       }
-      return [...viewport, ...props, ...gestures].map((m) => m.index).sort((a, b) => a - b);
+      return hits.concat([...viewport, ...props, ...gestures].map((m) => m.index)).sort((a, b) => a - b);
     },
   },
   {
