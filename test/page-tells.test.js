@@ -257,6 +257,33 @@ test("placeholder-content reads the random avatar services", () => {
   assert.deepStrictEqual(rulesFor('<img src="/team/ada.jpg" alt="Ada" />\n'), []);
 });
 
+test("placeholder-content reads Tailwind UI's sample logos (issue #1191)", () => {
+  const rulesFor = (src) => scanSource(src, "LogoCloud.tsx", { kind: "web" }).filter((f) => f.rule === "placeholder-content").map((f) => f.line);
+  const logos = [
+    '<img src="https://tailwindui.com/img/logos/158x48/transistor-logo-gray-900.svg" alt="Transistor" />',
+    '<img src="https://tailwindcss.com/plus-assets/img/logos/158x48/reform-logo-gray-900.svg" alt="Reform" />',
+    '<img src="https://tailwindui.com/plus/img/logos/mark.svg?color=indigo&shade=600" alt="Your Company" />',
+    '<img src="https://tailwindui.com/plus-assets/img/logos/48x48/tuple.svg" alt="Tuple" />',
+    "",
+  ].join("\n");
+  assert.deepStrictEqual(rulesFor(logos), [1, 2, 3, 4]);
+  // A local copy could be a real customer, and other Tailwind pages are not sample logos.
+  assert.deepStrictEqual(rulesFor('<img src="/logos/transistor.svg" alt="Transistor" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<a href="https://tailwindcss.com/docs/installation">Docs</a>\n'), []);
+  // Any folder name before img/logos/, and the host in any case.
+  assert.deepStrictEqual(rulesFor('<img src="https://tailwindui.com/assets%20v2/img/logos/mark.svg" alt="" />\n'), [1]);
+  assert.deepStrictEqual(rulesFor('<img src="https://TailwindUI.com/img/logos/mark.svg" alt="" />\n'), [1]);
+  assert.deepStrictEqual(rulesFor('<img src="//www.tailwindui.com/img/logos/mark.svg" alt="" />\n'), [1]);
+  // A look-alike host is not Tailwind's.
+  assert.deepStrictEqual(rulesFor('<img src="https://my-tailwindui.com/img/logos/acme.svg" alt="" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<img src="https://cdn.example.com/tailwindui.com/img/logos/acme.svg" alt="" />\n'), []);
+  assert.deepStrictEqual(rulesFor('<img src="https://cdn.example.com//tailwindui.com/img/logos/acme.svg" alt="" />\n'), []);
+  // A port after the host and an empty path segment still read as Tailwind's.
+  assert.deepStrictEqual(rulesFor('<img src="https://tailwindui.com:443/img/logos/mark.svg" alt="" />\n'), [1]);
+  assert.deepStrictEqual(rulesFor('<img src="https://tailwindui.com/plus//img/logos/mark.svg" alt="" />\n'), [1]);
+  assert.deepStrictEqual(rulesFor("const logo = url('//tailwindui.com/img/logos/mark.svg');\n"), [1]);
+});
+
 test("placeholder-content flags stock faces, placeholder images and placeholder names, not input placeholders", () => {
   assert.deepStrictEqual(linesFor("placeholder-content", '<img src="https://i.pravatar.cc/150?img=12" alt="Sarah">\n', "a.html"), [1]);
   assert.deepStrictEqual(linesFor("placeholder-content", 'const avatar = "https://randomuser.me/api/portraits/men/32.jpg";\n', "a.ts"), [1]);
