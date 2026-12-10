@@ -1825,6 +1825,17 @@ function cssTokens(value) {
   return tokens;
 }
 
+// A Tailwind arbitrary animation that loops a decorative keyframe (#1202): any of the
+// comma-separated animations in the value names the keyframe first and says "infinite"
+// anywhere after it (animate-[pulse_2s_infinite], animate-[pulse_infinite_2s],
+// animate-[fade_1s,bounce_1s_infinite]). animate-[pulse_2s_1] runs once and is not a loop.
+// Parentheses (cubic-bezier(0,0,0.2,1)) may hold commas; a comma outside them starts another animation.
+const ARBITRARY_LOOP = (() => {
+  const token = String.raw`(?:[^\],\s()_"'\`]|\([^)\s"'\`]*\))+`;
+  const animation = String.raw`(?:[^\],\s()"'\`]|\([^)\s"'\`]*\))*`;
+  return String.raw`\[(?:${animation},)*(?:pulse|ping|bounce)(?:_${token})*?_infinite(?=[_,\]])`;
+})();
+
 const DECORATIVE_ANIMATION_NAME = /(?:^|[-_])(?:pulse|ping|bounce|glow|breathe)(?:$|[-_])/i;
 const LOADING_ANIMATION_NAME = /(?:^|[-_])(?:spin|loader|loading|skeleton|shimmer)(?:$|[-_])/i;
 
@@ -1832,10 +1843,15 @@ const LOADING_ANIMATION_NAME = /(?:^|[-_])(?:spin|loader|loading|skeleton|shimme
 // reduced-motion. shadcn/ui's Skeleton (#497) pulses on a theme token (bg-accent, or bg-primary/10
 // in older versions) and says "skeleton" in its tag, its data-slot or its file name instead.
 function isSkeletonPulse(code, m, file) {
-  if (!/\banimate-pulse\b/.test(m[0])) return false;
+  // An arbitrary value that starts with the pulse keyframe (animate-[pulse_2s_infinite]) is the
+  // same pulse as animate-pulse (#1202).
+  if (!/\banimate-(?:pulse\b|\[pulse[_\]])/.test(m[0])) return false;
   // Only the pulse is a loading state: another animation in the same string (hover:animate-ping)
   // still counts. animate-spin and animate-none are not flagged by either rule anyway.
-  if (/\banimate-(?:\[|(?!(?:pulse|spin|none)\b)[\w-])/.test(m[0])) return false;
+  if (/\banimate-(?:\[(?!(?:pulse|spin)[_\]])|(?!(?:pulse|spin|none)\b)[\w-])/.test(m[0])) return false;
+  // A comma outside parentheses starts a second animation (animate-[pulse_2s_infinite,bounce_1s_infinite]):
+  // only a pulse-only value is a skeleton. Commas inside cubic-bezier(...) do not count.
+  if (/\banimate-\[[^\]\s"'`]*,/.test(m[0].replace(/\([^)]*\)/g, "()"))) return false;
   if (/\bbg-(?:gray|slate|zinc|neutral|stone|muted|accent)\b|\bbg-primary\/\d+|skeleton/i.test(m[0])) return true;
   if (/(?:^|[\\/])skeleton\.[\w.]+$/i.test(file || "")) return true;
   // Otherwise, the opening tag that owns the class string: the nearest "<Name" before it whose
@@ -5548,7 +5564,9 @@ const rules = [
     fix: "Animate only what is live or loading. Remove looping motion from badges, dots, and buttons.",
     find({ code, stack, file }) {
       const hits = [];
-      if (stack !== "css") for (const m of matches(/["'`][^"'`\n]*\banimate-(?:pulse|ping|bounce)\b[^"'`\n]*["'`]/, code)) {
+      // An arbitrary value that names the keyframe first, animate-[ping_1s_infinite], is the same
+      // loop (#1202). animate-[spin_...] is a loader and stays quiet.
+      if (stack !== "css") for (const m of matches(new RegExp(String.raw`["'\`][^"'\`\n]*\banimate-(?:(?:pulse|ping|bounce)\b|${ARBITRARY_LOOP})[^"'\`\n]*["'\`]`), code)) {
         if (isSkeletonPulse(code, m, file)) continue;
         hits.push(m.index);
       }
@@ -5556,7 +5574,7 @@ const rules = [
       // is the same loop as animate-pulse in a className. A rule for a skeleton keeps
       // its pulse, and the skeleton shapes above stay quiet the same way.
       if (stack !== "dart" && stack !== "kotlin" && stack !== "swift") {
-        for (const m of matches(/(?<![\w-])@apply\b[^;{}\n]*\banimate-(?:pulse|ping|bounce)\b[^;{}\n]*/g, code)) {
+        for (const m of matches(new RegExp(String.raw`(?<![\w-])@apply\b[^;{}\n]*\banimate-(?:(?:pulse|ping|bounce)\b|${ARBITRARY_LOOP})[^;{}\n]*`, "g"), code)) {
           if (isSkeletonPulse(code, m, file)) continue;
           const back = code.slice(Math.max(0, m.index - 200), m.index);
           const selector = back.slice(back.lastIndexOf("}") + 1);
