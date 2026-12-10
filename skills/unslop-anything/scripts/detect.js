@@ -4304,6 +4304,12 @@ const rules = [
       const source = stack === "kotlin" ? blankLiterals(code, stack) : code;
       const hits = [...matches(re, source)].map((m) => m.index);
       if (stack === "kotlin") {
+        // Issue #1139: "non-scaled sp" divides a size by the font scale, so the system's own
+        // multiplication cancels out: (14 / LocalDensity.current.fontScale).sp, or
+        // 14f / resources.configuration.fontScale. Only a division counts; reading the
+        // scale to compare it stays quiet. Comments and strings are blanked first.
+        const scaleDivision = /\/(?![\/*=])\s*\(*\s*(?:[\w$]+(?:\(\))?\s*\??\.\s*)*fontScale(?![\w$])/;
+        for (const m of matches(scaleDivision, blankLiterals(blankComments(code, stack), stack))) hits.push(m.index);
         // Issue #750: Density(density, fontScale) takes the font scale by
         // position too, so Density(anything, 1f) pins it like fontScale = 1f.
         // Only a whole second argument of 1f/1.0f counts: the one-argument
