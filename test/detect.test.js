@@ -1460,6 +1460,17 @@ test("template-theme reads ThemeData's colorSchemeSeed (#1208)", () => {
   assert.deepStrictEqual(scanSource("const theme = { colorSchemeSeed: Colors.deepPurple };\n", "app.js", { kind: "web" }).map((f) => f.rule), []);
 });
 
+test("template-theme reads the current starter screens", () => {
+  const rulesFor = (src, file = "A.tsx", kind = "web") => scanSource(src, file, { kind }).map((f) => f.rule);
+  assert.deepStrictEqual(rulesFor("Edit <code>src/App.tsx</code> and save to reload.\n"), ["template-theme"]);
+  for (const name of ["SvelteKit", "Astro", "Remix", "SolidStart"]) {
+    assert.deepStrictEqual(rulesFor(`<h1>Welcome to ${name}</h1>\n`), ["template-theme"]);
+  }
+  // React Native's starter line and a real heading stay quiet.
+  assert.deepStrictEqual(rulesFor("<Text>Open up App.tsx to start working on your app!</Text>\n", "A.tsx", "mobile"), ["template-theme"]);
+  assert.deepStrictEqual(rulesFor("<h1>Welcome to the dashboard</h1>\n"), []);
+});
+
 test("Android color resources reach template-theme", () => {
   const src = '<resources>\n  <color name="purple_500">#6200EE</color>\n</resources>\n';
   assert.deepStrictEqual(scanSource(src, "colors.xml").map((f) => f.rule), ["template-theme"]);
