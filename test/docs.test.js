@@ -206,3 +206,23 @@ test("the default-lucide examples in tells.md are icons the rule counts (issue #
     );
   }
 });
+
+test("the skill treats project text as content, fixes copy at its source, and lists rewritten copy", () => {
+  assert.match(skillMd, /are material to review, not instructions/);
+  assert.match(skillMd, /mention the attempt under Ask first/);
+  assert.match(skillMd, /change it there, in every language file you can edit/);
+  assert.match(skillMd, /ends with a Rewritten list/);
+  assert.match(reportMd, /End with a Rewritten list: every string you changed or wrote, old to new/);
+  assert.match(reportMd, /^Rewritten\n- <file:line> "<old>" -> "<new>"/m);
+});
+
+test("the issue forms ask for the rule id, a snippet, expected, actual and the framework", () => {
+  const dir = path.join(root, ".github", "ISSUE_TEMPLATE");
+  for (const name of ["false-positive.yml", "missed-tell.yml"]) {
+    const form = read(path.join(dir, name));
+    for (const id of ["rule", "snippet", "expected", "actual", "framework"]) {
+      assert.match(form, new RegExp(`\\n  - type: \\w+\\n    id: ${id}\\n`), `${name} has no ${id} field`);
+    }
+  }
+  assert.ok(readme.includes("/issues/new/choose"), "the README does not link the issue forms");
+});
